@@ -120,6 +120,7 @@ class ModelView(RegistryModel):
     provider_id: str
     remote_model_id: str
     aliases: tuple[str, ...] = ()
+    billing_unit: str | None = None
     capabilities: dict[str, bool | CapabilityView] = Field(default_factory=dict)
     inputs: dict[str, InputLimitView] = Field(default_factory=dict)
     outputs: dict[str, InputLimitView] = Field(default_factory=dict)
@@ -165,6 +166,7 @@ def build_model_view(effective: EffectiveModelDefinition) -> ModelView:
         provenance=_provenance_view(effective),
         docs_overview=effective.docs.overview if effective.docs is not None else None,
         pricing=effective.pricing,
+        billing_unit=effective.billing_unit,
     )
 
 
@@ -264,7 +266,9 @@ def render_model_help(view: ModelView) -> str:
                 f"  Published maximum: {view.pricing.published_max} {view.pricing.currency}"
             )
         for rate, amount in (view.pricing.per_million or {}).items():
-            lines.append(f"  {rate}: {amount} {view.pricing.currency} per million tokens")
+            lines.append(
+                f"  {rate}: {amount} {view.pricing.currency} {_unit_phrase(view.billing_unit)}"
+            )
         lines.append(f"  Unit parameter: {view.pricing.unit_parameter or 'not published'}")
     provenance = view.provenance
     lines += ["", f"Provenance: {provenance.status.value}"]
@@ -275,6 +279,20 @@ def render_model_help(view: ModelView) -> str:
     if view.docs_overview is not None:
         lines.append(f"Docs: {view.docs_overview}")
     return "\n".join(lines)
+
+
+# Единица ставки `per_million` — единица billing_unit записи, а не всегда токены:
+# факт пробы N2 (qwen/image-3) — списание за output_units = изображения
+# (3551040.00/1M units x 1 = 3.55104 RUB), токены в расчёте не участвуют.
+# Для неизвестной единицы формулировка не выдумывается.
+_PER_MILLION_UNIT_PHRASES = {
+    "token": "per million tokens",
+    "image": "per million output units (= images)",
+}
+
+
+def _unit_phrase(billing_unit: str | None) -> str:
+    return _PER_MILLION_UNIT_PHRASES.get(billing_unit or "", "per million billing units")
 
 
 def _capability_view(value: bool | CapabilityNode) -> bool | CapabilityView:

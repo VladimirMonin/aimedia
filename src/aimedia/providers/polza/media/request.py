@@ -30,7 +30,10 @@ effective definition модели; произвольная передача `pr
   final cap; route `upstream=openai` (GPT Image 2.6) получает
   provider={only:[openai],allow_fallbacks:false} без max_price и тот же async;
   legacy route без закреплённого upstream остаётся прежним generic mapping без
-  provider DTO и async; generic mapping и caller provider_options не управляют
+  provider DTO; form `async:true` закреплена всеми маршрутами (И3: маршрут
+  закреплён по проверенной форме async:true (LIVE_VERIFIED N1–N5, G2–G3);
+  sync-форма сервером поддерживается (jobs 193/195), но для production не
+  используется); generic mapping и caller provider_options не управляют
   этими правилами;
 - размер тела ограничен **явным локальным** safety-cap: это защита проекта, а не
   документированный лимит Polza или конкретной модели.
@@ -210,12 +213,14 @@ def build_media_request(
     }
     if effective.upstream is Upstream.MIE:
         payload["provider"] = _build_mie_price_filter(effective)
-        payload["async"] = True
     elif effective.upstream is Upstream.OPENAI:
         # Fixed documented 2.6 route (R0 spike 2026-11-29): upstream pin `openai`,
         # no fallbacks, async submit; token RUB tariff has no per-image max_price.
         payload["provider"] = dict(_OPENAI_ONLY_ROUTE)
-        payload["async"] = True
+    # Маршрут закреплён по проверенной форме async:true (LIVE_VERIFIED N1–N5,
+    # G2–G3); sync-форма сервером поддерживается (jobs 193/195), но для
+    # production не используется. Top-level поле конверта, НЕ input.
+    payload["async"] = True
     _enforce_exact_body_size(payload, max_body_bytes=max_body_bytes)
     if not _SAFE_REMOTE_MODEL_ID.fullmatch(effective.remote_model_id):
         raise InvalidParameterValueError(

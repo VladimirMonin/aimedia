@@ -15,9 +15,12 @@ aimedia models show qwen-image-2-1 --json
 {{models}}
 
 Документированный каталог ≠ live-проверка. Все 12 записей имеют статус
-`active` (снятие флага experimental — решение владельца 29.11.2026 по evidence
-живых прогонов 2.5/2.6; пять новых записей подтверждены живыми пробами
-N1–N5). Обычный запуск требует только явный выбор модели,
+`active`: у всех пяти новых подтверждён production-run source CLI (jobs 195,
+199, 200, 201, 202) и спайк-пробы N1–N5. Форма конверта `async:true` закреплена
+по проверенной форме проб (LIVE_VERIFIED N1–N5, G2–G3); sync-форма сервером
+поддерживается (jobs 193/195), но для production не используется. Снятие флага
+experimental — решение владельца 29.11.2026 по evidence живых прогонов
+2.5/2.6. Обычный запуск требует только явный выбор модели,
 `--allow-experimental` нужен только моделям со статусом experimental.
 Проверено живьём — только случаи, явно перечисленные ниже; всё остальное
 documented, не проверено. Remote IDs и
@@ -112,7 +115,7 @@ CLI (T2) — отдельный следующий шаг.
 
 {{model:gpt-image-2-6-flare}}
 
-## Пять новых моделей каталога (active; LIVE_VERIFIED N1–N5, 2026-11-29)
+## Пять новых моделей каталога (LIVE_VERIFIED N1–N5 + production smoke, 2026-11-29)
 
 `seedream-5-5`, `qwen-image-3`, `qwen-image-3-pro`, `flux-3-image`,
 `flux-3-image-klein` — задокументированы из публичного каталога Polza 2026-11-29
@@ -122,11 +125,15 @@ CLI (T2) — отдельный следующий шаг.
 N3 1K cost 4.73472 (= тир 4.73472000), N4 явный `768` принят сервером → PNG
 1024x576, cost 4.853088 (= тир 4.85308800), N5 1K cost 1.2 (= тир 1.20000000).
 Маршрут у всех — Polza Media v1 (`/api/v1/media` и `/api/v1/images/generations`),
-upstream не закреплён. GIF/animation ни у одной из пяти не заявлены:
+upstream не закреплён (production generic payload без provider/пина —
+подтверждён resolved_binding в jobs 195/196); форма конверта `async:true`
+закреплена волной И3 (jobs 199–202), jobs 195/196 шли sync-формой. GIF/animation ни у одной из пяти не заявлены:
 `output_format` без `gif`, параметр `animation` отсутствует. Цены ниже —
 published metadata из каталога, не actual billing.
 
 Честные пометки (сведения не полны):
+
+- Production live smoke (волны И/И2/И3, source CLI): S1 seedream-5-5 job 195 (2.7 RUB, sync-форма конверта); jobs 199–202 (generic payload + async:true) — S5' flux-3-image-klein job 199 (1.2 RUB), S2' qwen-image-3 job 200 (3.55104 RUB), S3' qwen-image-3-pro job 201 (4.73472 RUB), S4' flux-3-image job 202 (4.853088 RUB, ЯВНЫЙ 768) — все completed, файлы PNG в live-smoke-20261129. История честно сохранена: sync-форма конверта падала SUBMIT_UNCERTAIN (jobs 196/197, дословно «Provider submit failed», submit_outcome_uncertain stage=submit ~30s); recovery job 196 (`aimedia jobs sync 196`) — исход (б) «Нет известного remote execution для sync»; те два неизвестных списания остаются не нулём (закрыть внешним сверением биллинга).
 
 - Живьём проверена только text-to-image без референсов; редактирование по images (референсы) и другие разрешения/тиры остаются documented, NOT_LIVE.
 - Seedream 5.5: DEFAULT-тир 15.52500000 и надбавка «+1.08 ₽ за каждый input-файл» (диапазоны 3.78..13.50/5.805..15.525) в плоский формат тарифа НЕ ложатся — НЕ МОДЕЛИРУЕМОЕ ограничение; в Registry только тиры 1K/1.5K=2.70000000 и 2K=4.72500000 без надбавок.

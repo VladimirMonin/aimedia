@@ -46,7 +46,7 @@ from aimedia.registry import (
 )
 from aimedia.registry.builtin import load_builtin_registry
 from aimedia.registry.errors import ModelNotAvailableOnProviderError
-from aimedia.registry.models import ApiFamily, ModelStatus
+from aimedia.registry.models import ApiFamily
 from aimedia.registry.views import ProvenanceStatus
 
 # Дословные контракты каталога (parsed-contracts.json, 2026-11-29): без выдуманных
@@ -217,6 +217,27 @@ QWEN_IMAGE3_USAGE_VERBATIM = (
 )
 
 
+# Итог production live smoke (волны И/И2/И3, 2026-11-29): форма async:true
+# закреплена после SUBMIT_UNCERTAIN sync-формы; все пять прошли production-run:
+# S1 job 195, S5' job 199, S2' job 200, S3' job 201, S4' job 202 -> все active.
+# История отказов (jobs 196/197, SUBMIT_UNCERTAIN sync-формы) остаётся в слоях
+# verification дословно.
+EXPECTED_STATUS = {
+    "seedream-5-5": "active",
+    "qwen-image-3": "active",
+    "qwen-image-3-pro": "active",
+    "flux-3-image": "active",
+    "flux-3-image-klein": "active",
+}
+PRODUCTION_LAYER = {
+    "seedream-5-5": ("job_id 195", "seedream-5-5.png"),
+    "qwen-image-3": ("job_id 200", "qwen-image-3.png", "SUBMIT_UNCERTAIN"),
+    "qwen-image-3-pro": ("job_id 201", "qwen-image-3-pro.png", "SUBMIT_UNCERTAIN"),
+    "flux-3-image": ("job_id 202", "flux-3-image.png"),
+    "flux-3-image-klein": ("job_id 199", "flux-3-image-klein.png"),
+}
+
+
 def resolver() -> ModelResolver:
     return ModelResolver(load_builtin_registry())
 
@@ -260,28 +281,28 @@ def test_refresh_new5_resolution_and_provider_override(model: str, remote: str) 
     assert effective.remote_model_id == remote and effective.provider_id == "polza"
     assert effective.api_family is ApiFamily.POLZA_MEDIA_V1
     assert effective.upstream is None
-    assert effective.status is ModelStatus.ACTIVE
+    assert effective.status.value == EXPECTED_STATUS[model]
     assert effective.billing_currency == "RUB"
     assert effective.verification is not None
     assert effective.verification.checked_at == date(2026, 11, 29)
     with pytest.raises(ModelNotAvailableOnProviderError):
         resolve.resolve(model, "openrouter")
     summaries = {summary.id: summary for summary in build_model_list(catalog)}
-    assert summaries[model].status == "active"
+    assert summaries[model].status == EXPECTED_STATUS[model]
     assert summaries[model].providers == ("polza",)
 
 
 @pytest.mark.parametrize("model,remote", NEW5)
 def test_refresh_new5_views_share_effective_definition(model: str, remote: str) -> None:
-    """models show/help читают ту же effective definition: active, documented + LIVE_VERIFIED."""
+    """models show/help читают ту же effective definition: статус по исходу прогона."""
     effective = resolver().resolve(model, "polza")
     view = build_model_view(effective)
-    assert view.status == "active"
+    assert view.status == EXPECTED_STATUS[model]
     assert view.remote_model_id == remote
     assert view.provenance.status is ProvenanceStatus.DOCUMENTED
     assert view.provenance.checked_at == date(2026, 11, 29)
     help_text = render_model_help(view)
-    assert "Status: active" in help_text
+    assert f"Status: {EXPECTED_STATUS[model]}" in help_text
     assert "Provenance: documented" in help_text
 
 
@@ -302,14 +323,18 @@ def test_resolution_maps_to_wire_image_resolution_without_provider_dto() -> None
     """Adapter переименовывает `resolution -> image_resolution`; маршрут без upstream — без DTO.
 
     У `qwen/image-3-pro` нет закреплённого upstream, поэтому generic mapping не
-    добавляет top-level `provider`/`async`; `max_images` заявлен моделью и уходит.
+    добавляет top-level `provider`; `max_images` заявлен моделью и уходит.
+    Change-note (И3): маршрут закреплён по проверенной форме async:true
+    (LIVE_VERIFIED N1–N5, G2–G3); sync-форма сервером поддерживается
+    (jobs 193/195), но для production не используется.
     """
     built = payload("qwen-image-3-pro", resolution="1K")
     assert built == {
         "model": "qwen/image-3-pro",
         "input": {"prompt": "synthetic robot", "image_resolution": "1K", "max_images": 1},
+        "async": True,
     }
-    assert list(built) == ["model", "input"]
+    assert list(built) == ["model", "input", "async"]
 
 
 @pytest.mark.parametrize("model", ASPECT_RATIO_CONTRACT)
@@ -358,6 +383,23 @@ def test_reference_prompt_and_output_limits_match_catalog(model: str, remote: st
     else:
         spec = effective.parameters["seed"]
         assert (spec.min, spec.max) == seed
+
+
+@pytest.mark.parametrize("model", PRODUCTION_LAYER)
+def test_new5_two_layer_verification_spike_and_production(model: str) -> None:
+    """P1-2/P2: verification слоями — contract facts спайка + route facts прогонов.
+
+    Спайк N1–N5 шёл pinned upstream с async:true; production runs — generic payload
+    + async:true (upstream не закреплён). История отказов sync-формы (jobs 196/197)
+    сохранена дословно; статус записи соответствует факту последнего прогона.
+    """
+    effective = resolver().resolve(model, "polza")
+    assert effective.status.value == EXPECTED_STATUS[model]
+    source = effective.verification.source if effective.verification else ""
+    for fragment in ("pinned upstream", "async:true"):
+        assert fragment in source
+    for fragment in PRODUCTION_LAYER[model]:
+        assert fragment in source
 
 
 @pytest.mark.parametrize("model", LIVE_CASES)
@@ -513,6 +555,26 @@ def test_qwen_image3_billed_per_output_unit_with_verbatim_usage() -> None:
         "input.max_images 1 = output_units 1 = 1 изображение",
     ):
         assert fragment in source
+
+
+def test_models_show_qwen3_unit_is_output_units_not_tokens() -> None:
+    """P1-1 (Kimi review): `models show qwen-image-3` называет фактическую единицу.
+
+    Единица ставки per_million — единица billing_unit записи (факт N2:
+    output_units = изображения, токены в расчёте не участвуют), а не токены;
+    число каталога дословно; формулировка token-биллинга 2.6 не меняется.
+    """
+    view = build_model_view(resolver().resolve("qwen-image-3", "polza"))
+    help_text = render_model_help(view)
+    assert "per million tokens" not in help_text
+    assert "per million output units (= images)" in help_text
+    assert "3551040.00000000" in help_text
+    assert view.billing_unit == "image"
+    token_text = render_model_help(
+        build_model_view(resolver().resolve("gpt-image-2-6-sunburst", "polza"))
+    )
+    assert "per million tokens" in token_text
+    assert "per million output units (= images)" not in token_text
 
 
 def test_flux3_unit_parameter_absent_is_unparsed_note() -> None:

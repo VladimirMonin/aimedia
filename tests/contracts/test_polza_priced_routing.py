@@ -183,11 +183,14 @@ def test_ceiling_uses_effective_exact_decimal_published_max(
         "openai/gpt-image-2.5-flare-other",
     ],
 )
-def test_unknown_and_synthetic_mapping_unchanged_without_pricing(remote):
-    """Legacy-маршрут без закреплённого upstream сохраняет прежний generic mapping.
+def test_generic_mapping_without_pricing_keeps_providerless_form(remote):
+    """Legacy-маршрут без закреплённого upstream сохраняет generic mapping без provider DTO.
 
     Произвольный/неподтверждённый Polza ID не получает fixed-MIE маршрут: снимок
-    без явного route (upstream=None) и без цены остаётся прежним generic-запросом.
+    без явного route (upstream=None) и без цены остаётся generic-запросом без DTO.
+    Change-note (И3): маршрут закреплён по проверенной форме async:true
+    (LIVE_VERIFIED N1–N5, G2–G3); sync-форма сервером поддерживается
+    (jobs 193/195), но для production не используется.
     """
     model = "qwen-image-2-1"
     effective = definition(model).model_copy(
@@ -197,6 +200,7 @@ def test_unknown_and_synthetic_mapping_unchanged_without_pricing(remote):
     assert payload(effective, request(model)) == {
         "model": remote,
         "input": {"prompt": "synthetic robot"},
+        "async": True,
     }
 
 

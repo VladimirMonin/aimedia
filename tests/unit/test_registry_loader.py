@@ -579,35 +579,50 @@ def test_builtin_catalog_has_documented_provenance_not_live_verified() -> None:
         assert "spike-r0" in binding.verification.source
 
 
-def test_builtin_catalog_refresh_new5_records_are_active_live_verified() -> None:
-    """Пять записей refresh-new5: active, LIVE_VERIFIED N1–N5 (2026-11-29).
+def test_builtin_catalog_refresh_new5_records_statuses_and_live_facts() -> None:
+    """Пять записей refresh-new5: статусы по исходу прогона + LIVE-факты N1–N5.
 
-    Живые пробы З подтверждают только text-to-image без референсов (cost дословно
+    Спайк-пробы З подтверждают только text-to-image без референсов (cost дословно
     из cost_rub); refs и другие разрешения/тиры остаются documented/NOT_LIVE.
-    `verified_at` не заполняется выдуманной датой, алиасы не выдумываются
-    (коротких имён каталог не заявляет).
+    Итог волн И/И2/И3: форма async:true закреплена после SUBMIT_UNCERTAIN
+    sync-формы (jobs 196/197); все пять прошли production-run (jobs 195, 199,
+    200, 201, 202) -> все active. `verified_at` не заполняется выдуманной датой,
+    алиасы не выдумываются.
     """
     expected = {
-        "seedream-5-5": ("Seedream 5.5", "bytedance/seedream-5-5", "N1", "2.7"),
-        "qwen-image-3": ("Qwen Image 3", "qwen/image-3", "N2", "3.55104"),
-        "qwen-image-3-pro": ("Qwen Image 3 Pro", "qwen/image-3-pro", "N3", "4.73472"),
-        "flux-3-image": ("FLUX 3 Image", "black-forest-labs/flux-3-image", "N4", "4.853088"),
+        "seedream-5-5": ("Seedream 5.5", "bytedance/seedream-5-5", "N1", "2.7", "active"),
+        "qwen-image-3": ("Qwen Image 3", "qwen/image-3", "N2", "3.55104", "active"),
+        "qwen-image-3-pro": (
+            "Qwen Image 3 Pro",
+            "qwen/image-3-pro",
+            "N3",
+            "4.73472",
+            "active",
+        ),
+        "flux-3-image": (
+            "FLUX 3 Image",
+            "black-forest-labs/flux-3-image",
+            "N4",
+            "4.853088",
+            "active",
+        ),
         "flux-3-image-klein": (
             "FLUX 3 Image Klein",
             "black-forest-labs/flux-3-image-klein",
             "N5",
             "1.2",
+            "active",
         ),
     }
     records = {record.model_id: record for record in load_builtin_registry()}
     assert set(expected) <= set(records)
-    for model_id, (name, remote, case, cost) in expected.items():
+    for model_id, (name, remote, case, cost, status) in expected.items():
         record = records[model_id]
         binding = record.providers["polza"]
         assert record.name == name
         assert record.aliases == ()
         assert binding.remote_model_id == remote
-        assert binding.status.value == "active"
+        assert binding.status.value == status
         assert binding.api_family == "polza-media-v1"
         assert binding.upstream is None
         assert binding.billing_currency == "RUB"

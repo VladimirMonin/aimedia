@@ -189,6 +189,9 @@ def test_maps_exact_payload_and_field_order() -> None:
 
     payload = build_media_request(validated, [png, jpeg], max_body_bytes=HUGE_BODY_BYTES)
 
+    # Change-note (И3): маршрут закреплён по проверенной форме async:true
+    # (LIVE_VERIFIED N1–N5, G2–G3); sync-форма сервером поддерживается
+    # (jobs 193/195), но для production не используется.
     assert payload == {
         "model": SYNTHETIC_REMOTE_ID,
         "input": {
@@ -204,8 +207,9 @@ def test_maps_exact_payload_and_field_order() -> None:
             "output_format": "png",
             "max_images": 4,
         },
+        "async": True,
     }
-    assert list(payload) == ["model", "input"]
+    assert list(payload) == ["model", "input", "async"]
     assert list(payload["input"]) == [
         "prompt",
         "images",

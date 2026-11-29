@@ -367,6 +367,9 @@ def test_animated_gif_native_payload_matches_probe_wire_shape(model: str, remote
     проигнорировал (пришло 9×200 мс): в binding/CLI они не включаются, а
     `max_images=1` добавляет production-путь по CN-05 поверх payload пробы.
     """
+    # Change-note (И3): маршрут закреплён по проверенной форме async:true
+    # (LIVE_VERIFIED N1–N5, G2–G3); sync-форма сервером поддерживается
+    # (jobs 193/195), но для production не используется.
     expected = {
         "model": remote,
         "input": {

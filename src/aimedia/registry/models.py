@@ -251,9 +251,11 @@ class CatalogPricing(RegistryModel):
 
     Two strictly separated documentation groups: ``by_resolution`` — RUB per image
     for a chosen MIE (legacy five builtins), ``per_million`` — RUB per one million
-    tokens for token-tariff routes (GPT Image 2.6). At least one group must be
-    declared; a group is never derived from the other and never computes actual
-    cost — actual billing comes only from the provider response.
+    units of the record's ``billing_unit`` (tokens for token-billed routes like
+    GPT Image 2.6; output units = images for image-billed routes like
+    qwen/image-3 — факт пробы N2, токены в расчёте не участвуют). At least one
+    group must be declared; a group is never derived from the other and never
+    computes actual cost — actual billing comes only from the provider response.
     """
 
     currency: str
@@ -278,7 +280,8 @@ class CatalogPricing(RegistryModel):
         if self.per_million is not None:
             if not self.per_million or set(self.per_million) - _PER_MILLION_KEYS:
                 raise ValueError(
-                    "per_million принимает только документированные ставки за миллион токенов"
+                    "per_million принимает только документированные ставки за миллион "
+                    "единиц billing_unit записи (токены/изображения)"
                 )
         return self
 

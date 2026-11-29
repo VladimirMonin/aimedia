@@ -135,9 +135,10 @@ aimedia image generate --model sunburst --prompt "A watercolor laboratory robot"
 ```
 
 Для Flare замените `sunburst` на `flare`. После обновления по прежнему тегу
-проверьте `aimedia models list`: в каталоге двенадцать записей (все `active`) —
-пять моделей семейства до 2.6, две GPT Image 2.6 и пять новых моделей
-(LIVE_VERIFIED N1–N5 2026-11-29: text-to-image без референсов, cost
+проверьте `aimedia models list`: в каталоге двенадцать записей (все `active`;
+production-факты у всех пяти новых — job 195 (sync-форма) и jobs 199–202
+(форма конверта `async:true`)) — пять моделей семейства до 2.6, две GPT Image 2.6 и пять новых
+моделей (LIVE_VERIFIED N1–N5 2026-11-29: text-to-image без референсов, cost
 2.7/3.55104/4.73472/4.853088/1.2 RUB; референсы и другие тиры — documented).
 Баннер `0.1.0` сам по
 себе не отличает старую сборку от новой.
