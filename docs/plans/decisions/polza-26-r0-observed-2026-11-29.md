@@ -1,0 +1,106 @@
+# Polza Media v1 — наблюдённый контракт для GPT Image 2.6 (R0-проба, 2026-11-29)
+
+> [!abstract] Назначение записи
+> Зафиксировать контракт Polza Media v1, наблюдённый живой R0-пробой для моделей
+> `openai/gpt-image-2.6-sunburst` и `openai/gpt-image-2.6-flare`, как принятую
+> запись решения для последующей работы (binding-конфиги и production-код).
+> Запись обезличена: без секретов, без сырых base64, без личных изображений.
+> **Статус:** маршрут подтверждён живой пробой (3 оплаченных POST);
+> применение `input.quality` не доказано; live-прогон установленного CLI предстоит
+> — на него зарезервированы 2 POST.
+
+Область: документы [`05-provider-system.md`](../05-provider-system.md) и
+[`06-model-registry.md`](../06-model-registry.md), spike-артефакты
+`aimedia-api-spike-r0/`. Запись описывает **наблюдённое** поведение API на
+2026-11-29, а не обязательство Polza: не наблюдённые в пробе случаи остаются
+неизвестными и перечислены в разделе 3.
+
+## 1. Приём маршрута
+
+`POST https://polza.ai/api/v1/media` (HTTP 200) принимает оба exact ID с
+фиксированным routing:
+
+- `openai/gpt-image-2.6-sunburst` и `openai/gpt-image-2.6-flare`;
+- `provider.only=["openai"]`, `allow_fallbacks:false`, `async:true`;
+- конверт submit: `{id, object:"media.generation", status:"pending", created, model}`;
+- remote ref: `gen_*` с первой попытки, без fallback-маршрутов
+  (`/v1/images/generations`, `/v2/images/generations` не использовались);
+- статусы: `pending → processing → completed` (все три наблюдены;
+  `failed`/`cancelled` в пробе не встречались);
+- терминальный GET `/api/v1/media/{id}`: `data` — **список** `[{"url": ...}]`.
+  Это расхождение с документацией Polza, описывающей `data` как dict:
+  реализация обязана принимать наблюдённую форму и не полагаться на dict;
+- артефакт отдаётся с `s3.polza.ai` (HTTPS, порт 443), GET без `Authorization` —
+  200, PNG декодируется Pillow.
+
+## 2. usage-конверт и фактические цены
+
+`usage` терминального ответа:
+`{output_units, input_tokens, output_tokens, total_tokens, cost_rub, cost}`.
+Cost-поля приходят как JSON-number и разбираются в Decimal без float;
+в наблюдённых случаях `cost` и `cost_rub` равны.
+
+| Case | Режим | input_tokens | output_tokens | cost_rub |
+|---|---|---|---|---|
+| P01 sunburst | t2i, quality=low | 25 | 664 | 2.35652227 |
+| P02 flare | t2i, quality=low | 25 | 664 | 2.35652227 |
+| P03 sunburst | t2i + 1 base64 reference | 69 | 962 | 3.44608318 |
+
+Фактическая цена одной quality=low text-to-image картинки — ровно
+`2.35652227 RUB` у обеих моделей; с одним reference — `3.44608318 RUB`.
+Тариф per-million по публичному image-каталогу polza.ai (GET от 29.11.2026,
+33 записи, exact-детали): text input `587.808`, image input `940.4928`,
+image output `3526.848 ₽/М` — сходится байт-в-байт с P01/P02
+(25×587.808 + 664×3526.848 ₽/М = 2.356522272 → серверное округление до 8 знаков).
+
+## 3. Осторожности, обязательные для внедрения
+
+1. **Cost — только из `cost_rub`.** Не вычислять стоимость из токенов: в P03
+   billed image-составляющая соответствует 41 токену по `940.4928 ₽/М`
+   (25 + 41 + 962 = ровно 3.4460831808), при этом `input_tokens` вырос на 44
+   (25→69). Щель 41 ≠ 44 не объясняется наблюдёнными полями.
+2. **`created` не immutable.** Терминальное значение `created` позже значения из
+   submit при одном и том же `id` (P01: 1795942411→1795942420;
+   P02: 1795942503→1795942506; P03: 1795942511→1795942523) и ≈ времени
+   завершения генерации. Не строить схему на предположении immutable creation
+   time.
+3. **Не документировать mapping `quality` → стоимость.** `input.quality="low"`
+   принят без ошибки и без echo/warning в ответе, но фактическое применение
+   (влияние на цену/выход) не доказано — сравнительного case low/high не было.
+4. **`aspect_ratio` и форматы в live не пробовались.** Наблюдены только дефолт
+   1536×1024 у plain prompt и наследование квадратных пропорций (1254×1254) от
+   синтетического квадратного reference. Параметры управления пропорциями и
+   native-форматами не подтверждены.
+5. `failed`/`cancelled`-payload, тела 4xx-отказов `/v1/media` и поведение cost при
+   неудаче не наблюдены — консервативная обработка ошибок и инварианты
+   `SUBMIT_UNCERTAIN` из `05` не ослабляются.
+
+## 4. Пропущенные cases
+
+- **P04 (flare + reference) — пропущен сознательно:** его единственный вопрос
+  (reference на Flare) зарезервирован планом для финального CLI smoke;
+  дублировать его платным POST в R0 не стали. Настоящий пункт — durable-фиксация
+  причины пропуска, которой не хватало в `decision_log` пробы
+  (`ledger.json` содержит только `get_only_resume_no_post` для P01).
+- Инцидент P01: первый polling GET ушёл без `Authorization` → HTTP 401; POST был
+  принят, второй POST для P01 не выполнялся — восстановление выполнено GET-only
+  (`--resume-get` известного remote ref), бюджет не пострадал.
+
+## 5. Состояние бюджета
+
+- Потрачено 3 из 4 разрешённых POST на запуск пробы; всего на итерацию
+  20 POST, из них 2 зарезервированы для финального CLI (R0 ≤ 18).
+- Остаток: итерация 17 из 20; R0-остаток 15.
+- Суммарный actual cost: `8.15912772 RUB` (точные Decimal-строки, без float).
+- Потолок `USD 10.00` не затронут; unknown-cost попыток: 0.
+
+## 6. Provenance
+
+- Публичные GET polza.ai от 29.11.2026: image-каталог (33 записи, exact-детали
+  моделей), OpenAPI paths.
+- Spike-evidence: `aimedia-api-spike-r0/cases.json`,
+  `aimedia-api-spike-r0/ledger.json`,
+  `aimedia-api-spike-r0/evidence/case-P0{1,2,3}.json` (+ PNG-артефакты и
+  `P03-reference.png` — синтетический, без личных изображений).
+- Независимый read-only ревью пробы: вердикт **PASS** от 29.11.2026; его notes
+  (щель 41≠44, дрейф `created`, недоказанность quality) включены в раздел 3.
