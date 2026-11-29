@@ -36,6 +36,14 @@ GPT MIE включает документированные настройки �
 Inputs архивируются до POST; managed копии/история сохраняются после удаления
 исходников. `--format` остаётся локальным PNG/JPEG/WebP.
 
+Модели GPT Image 2.6 (`gpt-image-2-6-sunburst`/`gpt-image-2-6-flare`, aliases
+`sunburst-2-6`/`flare-2-6`) идут через upstream `openai` с тем же async Media
+маршрутом; их допустимые `--quality`/`--background`/`--aspect-ratio` объявляет
+`models show` выбранной модели. Ни один control не имеет неявного default:
+поле не выбрано — не отправляется. `--quality=low` подтверждён живой пробой без
+echo; остальные значения и `--background` — декларации каталога. У 2.5/MIE
+`--background` не заявлен и отклоняется до HTTP.
+
 Исторический Job, запросивший несколько outputs, сохраняет свой snapshot.
 Недостаточный пригодный результат не становится COMPLETED: ref/billing остаются,
 `jobs sync` продолжает только GET, без скрытого повторного POST. Zero-image

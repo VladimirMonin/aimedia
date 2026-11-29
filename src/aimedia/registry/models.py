@@ -213,6 +213,18 @@ class CapabilityNode(RegistryModel):
 
 CapabilityValue = bool | CapabilityNode
 
+# Документированные ставки токенного тарифа RUB за миллион (источник — exact-детали
+# каталога Polza GPT Image 2.6, public GET 2026-11-29; точные имена полей каталога
+# зафиксированы в verification.source записей 2.6). Другие имена не принимаются.
+_PER_MILLION_KEYS: frozenset[str] = frozenset(
+    {
+        "prompt_per_million",
+        "completion_per_million",
+        "image_input_per_million",
+        "image_output_per_million",
+    }
+)
+
 
 class Verification(RegistryModel):
     """Провенанс сведений о модели: когда и из какого источника они получены."""
@@ -228,20 +240,39 @@ class DocsRef(RegistryModel):
 
 
 class CatalogPricing(RegistryModel):
-    """Published tariff metadata, never actual billing or a future cost guarantee."""
+    """Published tariff metadata, never actual billing or a future cost guarantee.
+
+    Two strictly separated documentation groups: ``by_resolution`` — RUB per image
+    for a chosen MIE (legacy five builtins), ``per_million`` — RUB per one million
+    tokens for token-tariff routes (GPT Image 2.6). At least one group must be
+    declared; a group is never derived from the other and never computes actual
+    cost — actual billing comes only from the provider response.
+    """
 
     currency: str
-    by_resolution: dict[str, ExactDecimal]
+    by_resolution: dict[str, ExactDecimal] = Field(default_factory=dict)
+    per_million: dict[str, ExactDecimal] | None = None
     unit_parameter: str | None = None
 
     @property
     def published_max(self) -> ExactDecimal:
+        """Ceiling of resolution tiers; defined only for ``by_resolution`` tariffs."""
+        if not self.by_resolution:
+            raise ValueError("published_max определён только для тарифов по разрешению")
         return max(self.by_resolution.values())
 
     @model_validator(mode="after")
     def _valid_prices(self) -> CatalogPricing:
-        if not self.by_resolution or any(value < 0 for value in self.by_resolution.values()):
+        groups = (self.by_resolution, self.per_million or {})
+        if not any(groups):
+            raise ValueError("Catalog pricing must declare at least one published tariff group")
+        if any(value < 0 for group in groups for value in group.values()):
             raise ValueError("Catalog pricing must contain nonnegative published amounts")
+        if self.per_million is not None:
+            if not self.per_million or set(self.per_million) - _PER_MILLION_KEYS:
+                raise ValueError(
+                    "per_million принимает только документированные ставки за миллион токенов"
+                )
         return self
 
 

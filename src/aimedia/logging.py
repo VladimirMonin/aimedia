@@ -40,6 +40,13 @@ SENSITIVE_KEY_PARTS: tuple[str, ...] = (
     "token",
 )
 
+# Узкое исключение для проверенных числовых метрик usage: точное имя счётчика
+# и строго `int` (не bool/str) проходят редакцию, потому что целочисленный
+# счётчик не может нести credential. Это НЕ blanket-разрешение любых полей со
+# словом `token`: `api_token`/`access_token` и строковое значение под именем
+# `input_tokens` по-прежнему редактируются.
+USAGE_METRIC_KEYS: tuple[str, ...] = ("input_tokens", "output_tokens", "total_tokens")
+
 # Дополнительные имена query-/fragment-параметров, встречающиеся в signed URL
 # (AWS S3/CloudFront, Google Cloud Storage, Azure SAS, OAuth). Совпадение для
 # этого набора — точное, чтобы короткие ключи вроде `sig` не сужали чужие имена.
@@ -113,6 +120,15 @@ def _correlation_snapshot() -> dict[str, Any]:
 def _is_sensitive_key(key: str) -> bool:
     normalized = key.lower().replace("-", "_")
     return any(part in normalized for part in SENSITIVE_KEY_PARTS)
+
+
+def _numeric_usage_metric(key: str, value: Any) -> bool:
+    """Узкое исключение редакции: проверенный числовой счётчик usage.
+
+    Проходит только точное имя из `USAGE_METRIC_KEYS` И значение строго `int`
+    (не bool, не строка). Иначе значение остаётся под консервативной редакцией.
+    """
+    return key in USAGE_METRIC_KEYS and type(value) is int
 
 
 def _is_sensitive_query_key(key: str) -> bool:
@@ -227,7 +243,9 @@ def redact(value: Any, secrets: Sequence[str] = ()) -> Any:
     """Рекурсивно отредактировать значение, включая вложенные details."""
     if isinstance(value, Mapping):
         return {
-            str(key): REDACTED if _is_sensitive_key(str(key)) else redact(item, secrets)
+            str(key): redact(item, secrets)
+            if not _is_sensitive_key(str(key)) or _numeric_usage_metric(str(key), item)
+            else REDACTED
             for key, item in value.items()
         }
     if isinstance(value, (list, tuple, set, frozenset)):
@@ -269,7 +287,9 @@ def _redact_log_args(args: Any, secrets: Sequence[str]) -> Any:
         return tuple(_redact_log_args(item, secrets) for item in args)
     if isinstance(args, Mapping):
         return {
-            key: REDACTED if _is_sensitive_key(str(key)) else _redact_log_args(value, secrets)
+            key: _redact_log_args(value, secrets)
+            if not _is_sensitive_key(str(key)) or _numeric_usage_metric(str(key), value)
+            else REDACTED
             for key, value in args.items()
         }
     return redact(args, secrets)

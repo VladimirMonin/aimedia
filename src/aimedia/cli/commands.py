@@ -73,6 +73,7 @@ def prepare(
     resolution: str | None,
     aspect_ratio: str | None,
     quality: str | None,
+    background: str | None,
     final_format: str | None,
     max_images: int,
     seed: int | None,
@@ -95,6 +96,7 @@ def prepare(
             resolution=resolution,
             aspect_ratio=aspect_ratio,
             quality=quality,
+            background=background,
             final_format=FinalFormat(final_format) if final_format else None,
             max_images=max_images,
             seed=seed,
@@ -114,6 +116,7 @@ def image_generate(
     resolution: Annotated[str | None, typer.Option("--resolution")] = None,
     aspect_ratio: Annotated[str | None, typer.Option("--aspect-ratio")] = None,
     quality: Annotated[str | None, typer.Option("--quality")] = None,
+    background: Annotated[str | None, typer.Option("--background")] = None,
     final_format: Annotated[
         Literal["png", "jpeg", "webp", "jpg"] | None, typer.Option("--format")
     ] = None,
@@ -141,6 +144,7 @@ def image_generate(
         resolution=resolution,
         aspect_ratio=aspect_ratio,
         quality=quality,
+        background=background,
         final_format=final_format,
         max_images=max_images,
         seed=seed,
@@ -172,6 +176,7 @@ def image_batch(
     resolution: Annotated[str | None, typer.Option("--resolution")] = None,
     aspect_ratio: Annotated[str | None, typer.Option("--aspect-ratio")] = None,
     quality: Annotated[str | None, typer.Option("--quality")] = None,
+    background: Annotated[str | None, typer.Option("--background")] = None,
     final_format: Annotated[
         Literal["png", "jpeg", "webp", "jpg"] | None, typer.Option("--format")
     ] = None,
@@ -201,6 +206,7 @@ def image_batch(
             resolution=resolution,
             aspect_ratio=aspect_ratio,
             quality=quality,
+            background=background,
             final_format=final_format,
             max_images=max_images,
             seed=seed,

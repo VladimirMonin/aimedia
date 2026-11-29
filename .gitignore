@@ -10,6 +10,9 @@
 artifacts/
 !src/aimedia/artifacts/
 
+# R0 spike workspace: paid evidence, kept out of git; sanitized record in docs/plans/decisions/
+aimedia-api-spike-r0/
+
 # Build and package outputs
 dist/
 build/

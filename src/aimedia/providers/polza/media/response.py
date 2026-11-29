@@ -229,10 +229,11 @@ def _read_status(mapping: dict[str, object]) -> ProviderJobState:
 def _parse_remote_artifacts(mapping: dict[str, object]) -> list[RemoteArtifact]:
     """Извлечь пригодные image artifacts из `data`.
 
-    Документирована форма `data.url`. Дополнительно распознаётся синтетическая
-    (не подтверждённая документацией) форма `data` как списка объектов с `url` —
-    она нужна для нескольких артефактов и помечается в тестах как synthetic. Любая
-    другая форма закрывается ошибкой: неизвестный shape не превращается в success.
+    Документирована форма `data.url`. Форма `data` как списка объектов с `url`
+    наблюдалась живой R0-пробой GPT Image 2.6 (Media v1, 2026-11-29,
+    aimedia-api-spike-r0): артефакты лежат на s3.polza.ai и скачиваются GET без
+    Authorization. Остальные формы закрываются ошибкой: неизвестный shape не
+    превращается в success.
     """
     data = mapping.get("data", _MISSING)
     if data is _MISSING or data is None:

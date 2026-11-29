@@ -53,6 +53,9 @@ class OfflinePolza:
         self.billed_cost = "3.000"
         self.before_get = None
         self.before_download = None
+        self.expected_quality = None
+        self.expected_background = None
+        self.usage_extras = {}
 
     async def handle(self, request):
         self.calls.append((request.method, str(request.url)))
@@ -86,6 +89,20 @@ class OfflinePolza:
                     "allow_fallbacks": False,
                     "max_price": {"image": 11},
                 }
+                assert payload["async"] is True
+            elif self.expected_model in {
+                "openai/gpt-image-2.6-sunburst",
+                "openai/gpt-image-2.6-flare",
+            }:
+                # R0-проба 29.11.2026: pin openai без price filter, async, n=1.
+                expected_input = {"prompt": "robot", "max_images": 1}
+                if self.expected_quality:
+                    expected_input["quality"] = self.expected_quality
+                if self.expected_background:
+                    expected_input["background"] = self.expected_background
+                assert payload["input"] == expected_input
+                assert payload["provider"] == {"only": ["openai"], "allow_fallbacks": False}
+                assert "max_price" not in payload["provider"]
                 assert payload["async"] is True
             else:
                 assert "max_images" not in payload["input"]
@@ -155,6 +172,7 @@ class OfflinePolza:
                     "cost_rub": self.billed_cost,
                     "images": self.output_count,
                     "output_units": self.output_count,
+                    **self.usage_extras,
                 },
                 "provider_text": CANARY,
             },
@@ -1171,3 +1189,140 @@ def test_gpt25_alias_views_help_and_generation(offline_cli, alias, suffix):
     assert job["cost"] == {"amount": "7.000", "currency": "RUB"}
     assert len(job["result"]["artifacts"]) == 1
     assert sum(method == "POST" for method, _ in server.calls) == 1
+
+
+GPT26_MODELS = [
+    ("gpt-image-2-6-sunburst", "openai/gpt-image-2.6-sunburst", "sunburst-2-6"),
+    ("gpt-image-2-6-flare", "openai/gpt-image-2.6-flare", "flare-2-6"),
+]
+
+
+@pytest.mark.parametrize("model,remote,alias", GPT26_MODELS)
+def test_gpt26_openai_route_controls_and_usage_ints_in_history(
+    tmp_path, offline_cli, model, remote, alias
+):
+    """R0-маршрут 2.6: pin openai, явные quality/background, счётчики usage как int."""
+    runner, server, _ = offline_cli
+    listed = invoke(runner, ["models", "list"])["data"]
+    assert model in {item["id"] for item in listed}
+    view = invoke(runner, ["models", "show", alias])["data"]
+    assert view["remote_model_id"] == remote
+    assert view["status"] == "experimental"
+    assert view["inputs"]["prompt"]["max_chars"] is None
+    assert view["pricing"]["by_resolution"] == {}
+    assert view["pricing"]["per_million"]["prompt_per_million"] == "587.808"
+    assert remote in invoke(runner, ["help", "models.capabilities"])["data"]["markdown"]
+
+    server.expected_model = remote
+    server.expected_quality = "low"
+    server.expected_background = "opaque"
+    server.billed_cost = "2.35652227"
+    server.usage_extras = {"input_tokens": 25, "output_tokens": 664, "total_tokens": 689}
+    job = invoke(
+        runner,
+        [
+            "image",
+            "generate",
+            "--model",
+            alias,
+            "--allow-experimental",
+            "--prompt",
+            "robot",
+            "--quality",
+            "low",
+            "--background=opaque",
+            "--poll-interval",
+            "0.01",
+        ],
+    )["data"]["job"]
+    assert job["status"] == "completed" and job["remote_model_id"] == remote
+    assert job["cost"] == {"amount": "2.35652227", "currency": "RUB"}
+    usage = job["usage"]
+    assert type(usage["input_tokens"]) is int and usage["input_tokens"] == 25
+    assert type(usage["output_tokens"]) is int and usage["output_tokens"] == 664
+    assert type(usage["total_tokens"]) is int and usage["total_tokens"] == 689
+    assert type(usage["raw"]["input_tokens"]) is int
+    shown = invoke(runner, ["jobs", "show", str(job["id"])])["data"]
+    assert type(shown["usage"]["input_tokens"]) is int
+    assert shown["usage"]["input_tokens"] == 25
+    assert sum(method == "POST" for method, _ in server.calls) == 1
+
+
+@pytest.mark.parametrize("model,remote,alias", GPT26_MODELS)
+def test_gpt26_without_controls_omits_quality_and_background(
+    tmp_path, offline_cli, model, remote, alias
+):
+    """None = не выбран: поля не отправляются, server default не перезаписывается."""
+    runner, server, _ = offline_cli
+    server.expected_model = remote
+    server.billed_cost = "2.35652227"
+    job = invoke(
+        runner,
+        [
+            "image",
+            "generate",
+            "--model",
+            model,
+            "--allow-experimental",
+            "--prompt",
+            "robot",
+            "--poll-interval",
+            "0.01",
+        ],
+    )["data"]["job"]
+    assert job["status"] == "completed"
+    assert job["request"]["background"] is None and job["request"]["quality"] is None
+    assert sum(method == "POST" for method, _ in server.calls) == 1
+
+
+@pytest.mark.parametrize("model,remote,alias", GPT26_MODELS)
+@pytest.mark.parametrize("option", ["--quality", "--background"])
+def test_gpt26_unsupported_control_values_rejected_before_http(
+    tmp_path, offline_cli, model, remote, alias, option
+):
+    runner, server, _ = offline_cli
+    server.expected_model = remote
+    job = invoke(
+        runner,
+        [
+            "image",
+            "generate",
+            "--model",
+            alias,
+            "--allow-experimental",
+            "--prompt",
+            "robot",
+            option,
+            "ultra",
+            "--poll-interval",
+            "0.01",
+        ],
+        3,
+    )["data"]["job"]
+    assert job["status"] == "failed" and job["cost"] is None
+    assert not server.calls
+
+
+def test_gpt25_background_rejected_before_http(tmp_path, offline_cli):
+    """MIE-модели background не заявляют: локальный отказ, не тихое игнорирование."""
+    runner, server, _ = offline_cli
+    server.expected_model = "openai/gpt-image-2.5-sunburst"
+    job = invoke(
+        runner,
+        [
+            "image",
+            "generate",
+            "--model",
+            "gpt-image-2-5-sunburst",
+            "--allow-experimental",
+            "--prompt",
+            "robot",
+            "--background",
+            "opaque",
+            "--poll-interval",
+            "0.01",
+        ],
+        3,
+    )["data"]["job"]
+    assert job["status"] == "failed" and job["cost"] is None
+    assert not server.calls

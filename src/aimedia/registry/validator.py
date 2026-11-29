@@ -127,6 +127,7 @@ def _validate(
     _validate_enum_parameter(parameters, "resolution", request.resolution)
     _validate_enum_parameter(parameters, "aspect_ratio", request.aspect_ratio)
     _validate_enum_parameter(parameters, "quality", request.quality)
+    _validate_enum_parameter(parameters, "background", request.background)
     _validate_enum_parameter(parameters, "output_format", request.output_format)
     _validate_numeric_parameter(parameters, "seed", request.seed)
 

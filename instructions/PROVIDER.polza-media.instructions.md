@@ -76,6 +76,31 @@ Required defaults явно отправляют 1K/auto; limits/enums/pricing п
 Registry. Marketing quality Flare не добавляет wire-параметр. Поддержка documented,
 без live/paid подтверждения; security, uncertain submit и billing остаются прежними.
 
+## GPT Image 2.6 Sunburst / Flare (Media v1, upstream openai)
+
+Exact remote `openai/gpt-image-2.6-sunburst` и `openai/gpt-image-2.6-flare`;
+маршрут подтверждён живой R0-пробой 29.11.2026 (`aimedia-api-spike-r0`,
+независимый ревью PASS; evidence `case-P0{1,2,3}.json` + `ledger.json`).
+Mapper добавляет top-level `provider={only:["openai"],allow_fallbacks:false}`
+**без** `max_price` и `async=true`; токенный RUB-тариф не является ценой за
+картинку, MIE price-filter к этим маршрутам не применяется, actual cost — только
+из `usage.cost_rub` ответа (не расчёт по токенам: в P03 расхождение 41≠44).
+`input.quality` — enum модели (auto/low/medium/high/xhigh/max); `low` принят
+пробой **без echo**, применение не доказано. `input.background`
+(auto/transparent/opaque) и 15 `aspect_ratio` — декларации каталога, live не
+пробовались; оба controls опциональны, None — поле не отправляется, server
+default не перезаписывается. Допустимые значения quality/background/aspect_ratio
+проверяются по enum `ParameterSpec` модели, не по archived-глобальному enum
+ImageInputDto; у MIE-моделей эти controls не заявлены и отклоняются до HTTP.
+`created` в конверте Polza **не immutable** (терминальное значение позже
+submit-значения) — логика на его неизменности не строится. Форма ответа
+`data[{url}]` (host `s3.polza.ai`, GET без Authorization) наблюдалась живой
+пробой и распознаётся нормализацией ответа. Пять прежних MIE-маршрутов не
+меняются: их payload остаётся байт-в-байт (критерий — существующие
+`tests/contracts/test_polza_*.py`). Регрессии среза —
+`tests/contracts/test_gpt26_bindings.py`. Mapping quality→стоимость не
+документируется (не доказано); live-прогон CLI — отдельный следующий шаг.
+
 ## Фиксированный финансовый фильтр Media
 
 Для exact remote `qwen/image-2.1`, `google/gemini-3.1-flash-image-preview`,

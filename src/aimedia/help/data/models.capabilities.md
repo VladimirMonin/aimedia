@@ -71,3 +71,22 @@ Public catalog/model pages проверены 2026-10-04; живые вызов�
 {{model:gpt-image-2-5-sunburst}}
 
 {{model:gpt-image-2-5-flare}}
+
+## GPT Image 2.6 Sunburst и Flare
+
+Отдельные модели с upstream `openai`, не MIE и не aliases 2.5. Короткие имена:
+`sunburst-2-6`, `flare-2-6`. Маршрут Media v1 подтверждён живой R0-пробой
+29.11.2026 (`aimedia-api-spike-r0`, независимый ревью PASS): exact IDs, pin
+`provider.only=[openai]`, `allow_fallbacks=false`, async submit, артефакт
+`data[{url}]` на s3.polza.ai без Authorization и точный `usage.cost_rub` в RUB.
+`input.quality=low` принят пробой без echo — применение значений quality не
+доказано; `background`, `aspect_ratio` и max_images>1 — декларации каталога
+2026-11-29, live не пробовались (продуктовый cap остаётся 1). None = не выбрано:
+поле не отправляется, server default не перезаписывается. Тариф — токенный RUB
+за миллион (документация каталога), не цена за картинку; фактическая стоимость
+только из `usage.cost_rub` ответа, не расчёт по токенам. Live-прогон
+установленного CLI — отдельный следующий шаг.
+
+{{model:gpt-image-2-6-sunburst}}
+
+{{model:gpt-image-2-6-flare}}

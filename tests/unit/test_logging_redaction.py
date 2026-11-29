@@ -47,6 +47,52 @@ def test_redact_removes_sensitive_keys_recursively() -> None:
     assert result["nested"]["deep"][0]["note"] == "keep"
 
 
+def test_numeric_usage_counters_pass_narrow_redaction_exception() -> None:
+    """Точные int-счётчики usage проходят; строки и соседние credentials — нет.
+
+    Узкое исключение: точное имя `input_tokens`/`output_tokens`/`total_tokens`
+    и строго `int`. Это не blanket-разрешение полей со словом `token`.
+    """
+    value = {
+        "input_tokens": 25,
+        "output_tokens": 664,
+        "total_tokens": 689,
+        "input_tokens_str": "sk-not-a-real-key",
+        "api_token": "sk-not-a-real-key",
+        "access_token": "sk-not-a-real-key",
+        "token": "sk-not-a-real-key",
+        "nested": {"input_tokens": True, "output_tokens": 1.5},
+    }
+    result = redact(value)
+    assert result["input_tokens"] == 25
+    assert result["output_tokens"] == 664
+    assert result["total_tokens"] == 689
+    assert result["input_tokens_str"] == REDACTED
+    assert result["api_token"] == REDACTED
+    assert result["access_token"] == REDACTED
+    assert result["token"] == REDACTED
+    # bool/float под именем счётчика — не проверенная числовая метрика.
+    assert result["nested"]["input_tokens"] == REDACTED
+    assert result["nested"]["output_tokens"] == REDACTED
+
+
+def test_usage_counters_survive_event_details_and_stdlib_args() -> None:
+    """Счётчики проходят и в запись события, и в `record.args` stdlib-логгера."""
+    stream = io.StringIO()
+    logger = EventLogger(stream=stream)
+    record = logger.event("usage_probe", details={"usage": {"input_tokens": 25, "api_token": "x"}})
+    assert record["details"]["usage"]["input_tokens"] == 25
+    assert record["details"]["usage"]["api_token"] == REDACTED
+    stdlib_logger = logging.getLogger("aimedia.redaction_probe")
+    handler = logging.StreamHandler(io.StringIO())
+    handler.addFilter(RedactingFilter())
+    stdlib_logger.addHandler(handler)
+    stdlib_logger.setLevel(logging.DEBUG)
+    stdlib_logger.info("counters %s", {"total_tokens": 689, "bearer": "x"})
+    written = handler.stream.getvalue()
+    assert "689" in written and REDACTED in written
+
+
 def test_format_exception_redacts_canary() -> None:
     try:
         raise RuntimeError(f"boom {CANARY_SECRET}")

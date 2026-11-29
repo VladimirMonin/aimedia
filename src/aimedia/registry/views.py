@@ -236,7 +236,12 @@ def render_model_help(view: ModelView) -> str:
             f"  {resolution}: {amount} {view.pricing.currency}"
             for resolution, amount in view.pricing.by_resolution.items()
         ]
-        lines.append(f"  Published maximum: {view.pricing.published_max} {view.pricing.currency}")
+        if view.pricing.by_resolution:
+            lines.append(
+                f"  Published maximum: {view.pricing.published_max} {view.pricing.currency}"
+            )
+        for rate, amount in (view.pricing.per_million or {}).items():
+            lines.append(f"  {rate}: {amount} {view.pricing.currency} per million tokens")
         lines.append(f"  Unit parameter: {view.pricing.unit_parameter or 'not published'}")
     provenance = view.provenance
     lines += ["", f"Provenance: {provenance.status.value}"]

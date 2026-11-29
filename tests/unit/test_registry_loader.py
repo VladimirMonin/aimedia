@@ -405,13 +405,15 @@ def test_load_registry_root_missing_directory_is_empty(tmp_path: Path) -> None:
 def test_builtin_catalog_is_documented_experimental_not_live_verified() -> None:
     """Only official catalog bindings, with conservative Guide reference limit."""
     records = load_builtin_registry()
-    assert len(registry_files(builtin_registry_dir())) == len(records) == 5
+    assert len(registry_files(builtin_registry_dir())) == len(records) == 7
     assert {record.providers["polza"].remote_model_id for record in records} == {
         "qwen/image-2.1",
         "google/gemini-3.1-flash-image-preview",
         "openai/gpt-5.4-image-2",
         "openai/gpt-image-2.5-sunburst",
         "openai/gpt-image-2.5-flare",
+        "openai/gpt-image-2.6-sunburst",
+        "openai/gpt-image-2.6-flare",
     }
     for record in records:
         assert record.status.value == "experimental"
@@ -419,6 +421,10 @@ def test_builtin_catalog_is_documented_experimental_not_live_verified() -> None:
         if not record.model_id.startswith("gpt-"):
             assert "polza.ai/api/v1/models/catalog" in record.verification.source
             assert "max_images" not in record.parameters
+        elif record.model_id.startswith("gpt-image-2-6"):
+            # Отдельный маршрут: upstream openai (не MIE), источники — каталог и
+            # живая R0-проба; проверяется блоком ниже.
+            continue
         else:
             if record.model_id == "gpt-5-4-image-2-mie":
                 assert "polza.ai/docs/gaidy/gpt-5-4-image-2.md" in record.verification.source
@@ -440,6 +446,64 @@ def test_builtin_catalog_is_documented_experimental_not_live_verified() -> None:
             assert record.pricing.unit_parameter is None
     gemini = next(record for record in records if record.model_id.startswith("gemini"))
     assert gemini.inputs["images"].max == 8
+    for record in records:
+        if not record.model_id.startswith("gpt-image-2-6"):
+            continue
+        assert record.aliases == (
+            "sunburst-2-6" if record.model_id.endswith("sunburst") else "flare-2-6",
+        )
+        assert record.inputs["prompt"].max_chars is None  # каталог 2.6 лимит не объявляет
+        assert record.inputs["images"].max == 16
+        assert record.parameters["quality"].values == (
+            "auto",
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max",
+        )
+        assert record.parameters["background"].values == ("auto", "transparent", "opaque")
+        assert record.parameters["background"].required is False
+        assert record.parameters["background"].default is None
+        assert len(record.parameters["aspect_ratio"].values) == 15
+        assert record.parameters["max_images"].max == 1
+        assert record.pricing is not None
+        assert record.pricing.by_resolution == {}
+        assert record.pricing.per_million == {
+            "prompt_per_million": Decimal("587.808"),
+            "completion_per_million": Decimal("3526.848"),
+            "image_input_per_million": Decimal("940.4928"),
+            "image_output_per_million": Decimal("3526.848"),
+        }
+        assert record.verification is not None
+        assert record.verification.checked_at == date(2026, 11, 29)
+        assert "spike-r0" in record.verification.source
+
+
+def test_pricing_schema_strict_token_and_resolution_groups() -> None:
+    """Токенный per_million-тариф: строгие группы, без слияния и выдуманных цен."""
+    from aimedia.registry.models import CatalogPricing
+
+    token = CatalogPricing(
+        currency="RUB",
+        per_million={"prompt_per_million": Decimal("587.808")},
+    )
+    assert token.by_resolution == {}
+    with pytest.raises(ValueError, match="published_max"):
+        _ = token.published_max  # потолок определён только для resolution-тиров
+
+    legacy = CatalogPricing(currency="RUB", by_resolution={"1K": Decimal("4")})
+    assert legacy.per_million is None
+    assert legacy.published_max == Decimal("4")
+
+    with pytest.raises(ValidationError, match="at least one published tariff group"):
+        CatalogPricing(currency="RUB")
+    with pytest.raises(ValidationError, match="nonnegative"):
+        CatalogPricing(currency="RUB", per_million={"prompt_per_million": Decimal("-1")})
+    with pytest.raises(ValidationError, match="документированные ставки"):
+        CatalogPricing(currency="RUB", per_million={"unknown_per_million": Decimal("1")})
+    with pytest.raises(ValidationError, match="документированные ставки"):
+        CatalogPricing(currency="RUB", by_resolution={"1K": Decimal("4")}, per_million={})
 
 
 def test_builtin_registry_dir_is_resolved_from_package_resource() -> None:

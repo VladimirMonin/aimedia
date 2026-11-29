@@ -23,7 +23,9 @@ effective definition модели; произвольная передача `pr
 - обязательные устойчивые поля и поддерживаемые provider options с документированным
   default передаются явно, без default — отклоняются до HTTP;
 - exact fixed-MIE bindings получают top-level boolean async=true до final cap;
-  generic mapping и caller provider_options не управляют этим правилом;
+  exact GPT Image 2.6 bindings (upstream `openai`, не MIE) получают
+  provider={only:[openai],allow_fallbacks:false} без max_price и тот же async;
+  generic mapping и caller provider_options не управляют этими правилами;
 - размер тела ограничен **явным локальным** safety-cap: это защита проекта, а не
   документированный лимит Polza или конкретной модели.
 
@@ -66,6 +68,13 @@ _GPT_MIE_MODEL = "openai/gpt-5.4-image-2"
 _GPT_MIE_MODELS = frozenset(
     {_GPT_MIE_MODEL, "openai/gpt-image-2.5-sunburst", "openai/gpt-image-2.5-flare"}
 )
+# GPT Image 2.6 Sunburst/Flare: exact upstream pin `openai` (не MIE), подтверждено
+# живой R0-пробой Media v1 29.11.2026 (aimedia-api-spike-r0). Тариф — токенный RUB,
+# поэтому фиксированный MIE price filter к этим маршрутам не применяется; actual
+# cost приходит только из `usage.cost_rub` ответа.
+_GPT26_OPENAI_MODELS = frozenset({"openai/gpt-image-2.6-sunburst", "openai/gpt-image-2.6-flare"})
+# Exact upstream pin DTO для 2.6-маршрутов; копия на каждый request, не mutable share.
+_OPENAI_ONLY_ROUTE: dict[str, object] = {"only": ["openai"], "allow_fallbacks": False}
 # MediaRequestDto.provider selects upstreams without inventing model qualifiers.
 _MIE_PRICED_MODELS = frozenset(
     {"qwen/image-2.1", "google/gemini-3.1-flash-image-preview", *_GPT_MIE_MODELS}
@@ -104,8 +113,16 @@ _STABLE_FIELDS = (
     ("resolution", "image_resolution"),
     ("seed", "seed"),
     ("quality", "quality"),
+    ("background", "background"),
     ("output_format", "output_format"),
 )
+# Поля, чей допустимый набор заявляет сама модель (enum в ParameterSpec), а не
+# archived ImageInputDto: GPT Image 2.6 каталог (public GET 2026-11-29) объявляет
+# quality auto/low/medium/high/xhigh/max, background auto/transparent/opaque и
+# 15 aspect ratios, включая значения вне archived-снапшота схемы. Значение
+# проверяется против enum модели; без заявленного enum действует прежняя
+# граница глобальной схемы (background без enum модели не представим вообще).
+_MODEL_DECLARED_ENUM_FIELDS = frozenset({"aspect_ratio", "quality", "background"})
 # Только неустойчивые скалярные поля ImageInputDto (`docs/Post Media.txt`).
 # URL, вложенные файлы и устойчивые поля разрешаются только через отдельный mapping.
 _OPTION_TYPES: dict[str, type] = {
@@ -175,7 +192,12 @@ def build_media_request(
         "model": effective.remote_model_id,
         "input": input_payload,
     }
-    if effective.remote_model_id in _MIE_PRICED_MODELS:
+    if effective.remote_model_id in _GPT26_OPENAI_MODELS:
+        # Fixed documented 2.6 route (R0 spike 2026-11-29): upstream pin `openai`,
+        # no fallbacks, async submit; token RUB tariff has no per-image max_price.
+        payload["provider"] = dict(_OPENAI_ONLY_ROUTE)
+        payload["async"] = True
+    elif effective.remote_model_id in _MIE_PRICED_MODELS:
         payload["provider"] = _build_mie_price_filter(effective)
         payload["async"] = True
     _enforce_exact_body_size(payload, max_body_bytes=max_body_bytes)
@@ -305,6 +327,7 @@ def _validate_required_parameters(
         "images",
         _MAX_IMAGES_PARAMETER,
         *(_STABLE_SCHEMA_ENUMS),
+        "background",
         "seed",
         *_OPTION_TYPES,
     }
@@ -321,6 +344,25 @@ def _validate_required_parameters(
                 "Обязательные reference images отсутствуют.",
                 details={"parameter": "--image", "required": True},
             )
+
+
+def _valid_declared_value(name: str, value: object, spec: ParameterSpec | None) -> bool:
+    """Проверить устойчивое поле против модели или глобальной схемы ImageInputDto.
+
+    `aspect_ratio`/`quality`/`background` у модели с заявленным enum берут
+    допустимый набор из `ParameterSpec` (GPT Image 2.6 каталог), а не из
+    archived-снапшота ImageInputDto. Без заявленного enum действует прежняя
+    граница глобальной схемы; `background` без enum модели не представим вовсе.
+    """
+    if name in _MODEL_DECLARED_ENUM_FIELDS and spec is not None:
+        if spec.type is ParameterType.ENUM and spec.values is not None:
+            return isinstance(value, str) and any(
+                type(value) is type(candidate) and value == candidate for candidate in spec.values
+            )
+        if name == "background":
+            return False
+        return _valid_stable_value(name, value)
+    return _valid_stable_value(name, value)
 
 
 def _valid_stable_value(name: str, value: object) -> bool:
@@ -351,7 +393,7 @@ def _apply_declared_parameters(
             value = spec.default
         if value is None and not using_default:
             continue
-        if not _valid_stable_value(name, value):
+        if not _valid_declared_value(name, value, spec):
             raise InvalidParameterValueError(
                 "Параметр модели не может быть передан в Polza ImageInputDto.",
                 details={"parameter": name, **({"required": True} if using_default else {})},

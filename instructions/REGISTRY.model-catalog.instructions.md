@@ -93,9 +93,13 @@ Registry v0.1 различает только:
   Изменение этого устойчивого правила требует источника и contract/CLI regressions.
   Старые multi-output Job snapshots/GET-only recovery не проверяются по новому
   count cap и не мигрируют. Generic processing нескольких artifacts сохраняется.
-- `CatalogPricing` — typed exact Decimal metadata RUB по resolution для **выбранного
-  MIE**, не всех/default upstreams. Опубликованный максимум вычисляется из текущих
-  tiers. Для пяти exact builtins Python adapter использует ceiling этого effective
+- `CatalogPricing` — typed exact Decimal metadata с двумя строго разделёнными
+  группами: `by_resolution` (RUB за картинку для **выбранного MIE**, прежние пять
+  builtins) и `per_million` (RUB за миллион токенов; только документированные
+  ключи `prompt/completion/image_input/image_output_per_million`). Группа не
+  выводится из другой; хотя бы одна обязательна; `published_max` определён только
+  для `by_resolution` и не выдумывается для токенного тарифа. Опубликованный
+  максимум вычисляется из текущих tiers. Для пяти exact builtins Python adapter использует ceiling этого effective
   максимума как top-level ProviderDto.max_price.image с only=[mie]/fallbacks=false
   (owner — [PROVIDER.polza-media](PROVIDER.polza-media.instructions.md)); YAML schema,
   IDs и tiers не меняются. Missing/non-RUB/unusable pricing закрывается до HTTP.
@@ -103,6 +107,22 @@ Registry v0.1 различает только:
   ценами не ограничены. Price filter не гарантия будущей цены/total/бюджета и не
   actual billing; unknown reservations не превращаются в zero. View/help читают
   те же pricing/limits effective definition; live support не заявляется.
+- GPT Image 2.6 — отдельные `gpt-image-2-6-sunburst` / `gpt-image-2-6-flare` →
+  `openai/gpt-image-2.6-sunburst` / `openai/gpt-image-2.6-flare`, upstream
+  **openai, не MIE**; aliases ровно `sunburst-2-6` / `flare-2-6` (2.5-алиасы не
+  трогаются). Маршрут Media v1 подтверждён живой R0-пробой 29.11.2026
+  (`aimedia-api-spike-r0`, ревью PASS): exact IDs, pin, async, `data[{url}]` на
+  s3.polza.ai, точный `cost_rub`. `input.quality=low` принят пробой **без echo** —
+  применение значений не доказано; `background`/`aspect_ratio` (15 значений,
+  включая вне archived-DTO) — декларации каталога, live не пробовались. Оба
+  controls опциональны без неявного default: None — поле не отправляется, server
+  default не перезаписывается. Лимит prompt каталогом 2.6 не объявлен:
+  `max_chars` отсутствует (`None`), 20000 не подставляется. Тариф — только
+  `per_million`-ставки (documentation, источник и дата в verification);
+  MIE price-filter к этим маршрутам не применяется. Допустимые значения
+  quality/background/aspect_ratio для 2.6 берутся из enum `ParameterSpec`
+  модели; у MIE-моделей quality/background по-прежнему не заявлены.
+  Регрессии — `tests/contracts/test_gpt26_bindings.py`.
 - GPT Image 2.5 — отдельные `gpt-image-2-5-sunburst` / `gpt-image-2-5-flare` →
   `openai/gpt-image-2.5-sunburst` / `openai/gpt-image-2.5-flare`, fixed MIE,
   documented/experimental. Aliases `sunburst`, `flare`, `flair` не меняют wire ID.
@@ -145,6 +165,8 @@ Application-граница логирует (необязательный `Event
 - `tests/contracts/test_model_views.py` — единый источник значений для view/help/JSON.
 - `tests/unit/test_registry_events.py` — безопасность и детерминированность событий.
 - `tests/unit/test_serialization.py` — историческая воспроизводимость Job.
+- `tests/unit/test_registry_loader.py` — строгие группы `CatalogPricing`
+  (per_million без by_resolution, unknown/empty/negative — отказ).
 
 CLI-команды `models list/show` используют эти views; owner —
 [CLI.public-image](CLI.public-image.instructions.md). Help dynamic blocks —
