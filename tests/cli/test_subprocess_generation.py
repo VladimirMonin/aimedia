@@ -534,3 +534,105 @@ def test_subprocess_batch_sigint_cancels_queued_preserves_active_cost_refs_and_r
     report = json.loads(costs.stdout)["data"]
     assert report["totals"][0]["amount"] == "6.000"
     assert report["unknown_cost_jobs"] == 3
+
+
+def test_subprocess_generate_writes_correlated_events_to_stderr_and_file_log(tmp_path):
+    """Production wiring (L2): реальный entrypoint, Job ID/переходы/числа/terminal.
+
+    Диагностика настоящего composition-пути пишется в оба канала (stderr и
+    bounded file log); записи с Job ID согласованы с байтами artifact и SQLite.
+    """
+    launcher = tmp_path / "offline_launch.py"
+    launcher.write_text(LAUNCHER, encoding="utf-8")
+    env = child_process_env()
+    import os
+
+    env["PYTHONPATH"] += os.pathsep + str(Path(__file__).resolve().parents[1] / "support")
+    env.update(
+        AIMEDIA_DATA_DIR=str(tmp_path / "data"),
+        PYTHONIOENCODING="utf-8",
+        AIMEDIA_CONFIG=str(tmp_path / "missing-settings.toml"),
+    )
+    response = subprocess.run(
+        [
+            sys.executable,
+            str(launcher),
+            "--json",
+            "image",
+            "generate",
+            "--model",
+            "qwen-image-2-1",
+            "--allow-experimental",
+            "--prompt",
+            "robot",
+        ],
+        cwd=tmp_path,
+        env=env,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        timeout=30,
+    )
+    assert response.returncode == 0, (response.stdout, response.stderr)
+    job = json.loads(response.stdout)["data"]["job"]
+    assert job["status"] == "completed"
+
+    def records(text):
+        return [json.loads(line) for line in text.splitlines() if line.strip()]
+
+    stderr_records = records(response.stderr)
+    file_records = records((tmp_path / "data" / "logs" / "aimedia.log").read_text(encoding="utf-8"))
+    assert stderr_records and file_records
+    scoped = [
+        item for item in stderr_records + file_records if item.get("job_id") == str(job["id"])
+    ]
+    assert scoped
+    names = {item["event"] for item in scoped}
+    assert {
+        "job_created",
+        "job_state_changed",
+        "remote_ref_saved",
+        "usage_recorded",
+        "cost_recorded",
+        "artifact_saved",
+        "job_completed",
+    } <= names
+    transitions = {
+        (item["details"]["previous_status"], item["details"]["current_status"])
+        for item in scoped
+        if item["event"] == "job_state_changed"
+    }
+    assert ("created", "submitted") in transitions and ("submitted", "completed") in transitions
+
+    cost = next(item for item in scoped if item["event"] == "cost_recorded")
+    assert cost["details"] == {"amount": "3.000", "currency": "RUB"}
+    saved = [
+        item["details"]
+        for item in scoped
+        if item["event"] == "artifact_saved" and "size_bytes" in (item.get("details") or {})
+    ]
+    assert saved and saved[-1]["size_bytes"] > 0
+
+    finished = [
+        item for item in stderr_records + file_records if item["event"] == "command_finished"
+    ]
+    assert finished and finished[-1]["details"]["exit_code"] == 0
+    assert finished[-1]["command"].endswith("image generate")
+
+    artifact = job["result"]["artifacts"][0]
+    shown = subprocess.run(
+        [sys.executable, "-m", "aimedia", "jobs", "show", str(job["id"]), "--json"],
+        cwd=tmp_path,
+        env=env,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        timeout=30,
+    )
+    assert shown.returncode == 0, shown.stderr
+    stored = json.loads(shown.stdout)["data"]
+    assert stored["cost"] == {"amount": "3.000", "currency": "RUB"} == job["cost"]
+    # byte artifact и SQLite согласованы со событиями диагностики
+    published = Path(stored["artifact_files"][0]["path"])
+    assert published.stat().st_size == saved[-1]["size_bytes"] == artifact["size_bytes"]
+    assert CANARY not in response.stdout + response.stderr + shown.stdout

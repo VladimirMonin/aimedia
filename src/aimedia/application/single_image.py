@@ -6,10 +6,11 @@ import asyncio
 import math
 import re
 import time
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 from aimedia.application.artifact_finalization import (
     ArtifactHistoryWriteError,
@@ -49,6 +50,9 @@ from aimedia.usage_metrics import sanitize_usage_metrics
 _SAFE_REMOTE_MODEL_ID = re.compile(
     r"(?=.{1,128}\Z)[A-Za-z0-9][A-Za-z0-9_./-]*(?:@[a-z0-9]+(?:-[a-z0-9]+)*)?\Z"
 )
+
+# Машиночитаемый код ошибки безопасен как значение события: имя без текста/args.
+_SAFE_CODE_RE = re.compile(r"[A-Z][A-Z0-9_]{0,63}\Z")
 
 
 @dataclass(frozen=True)
@@ -159,10 +163,17 @@ async def generate_image(
             raise ImageHistoryError(created_job)
         job = created_job
 
-    def event(name: str) -> None:
+    def event(
+        name: str,
+        *,
+        level: str = "INFO",
+        details: Mapping[str, Any] | None = None,
+    ) -> None:
         if logger is not None:
             logger.event(
                 name,
+                level=level,
+                details=details,
                 omit_correlation_fields=("command", "provider")
                 + (() if job.remote_ref else ("remote_job_id", "remote_operation")),
                 job_id=job.id,
@@ -259,6 +270,19 @@ async def generate_image(
             code="SUBMIT_UNCERTAIN", message="Submit outcome is unknown", retryable=None
         )
     if submission_error is not None:
+        if submission_error.code == "SUBMIT_UNCERTAIN":
+            # Неопределённость submit отличима от local wait timeout и HTTP timeout.
+            event(
+                "submit_outcome_uncertain",
+                level="WARNING",
+                details={"stage": "submit", "code": "SUBMIT_UNCERTAIN"},
+            )
+        if interrupted is not None:
+            event(
+                "wait_interrupted",
+                level="WARNING",
+                details={"stage": "submit", "code": "JOB_WAIT_INTERRUPTED"},
+            )
         job = _fail(repository, job, submission_error, now())
         if interrupted is not None:
             raise interrupted
@@ -271,6 +295,11 @@ async def generate_image(
         or ref.operation is None
         or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}", ref.remote_job_id)
     ):
+        event(
+            "submit_outcome_uncertain",
+            level="WARNING",
+            details={"stage": "submit", "code": "SUBMIT_UNCERTAIN"},
+        )
         return _fail(
             repository,
             job,
@@ -317,12 +346,16 @@ async def generate_image(
                 if remaining <= 0:
                     raise TimeoutError
                 async with asyncio.timeout(remaining):
-                    state = await safe_get(lambda: gateway.get_status(ref), sleep=sleep)
+                    state = await safe_get(
+                        lambda: gateway.get_status(ref), sleep=sleep, logger=logger
+                    )
                 if monotonic() >= deadline:
                     raise TimeoutError
                 if state is ProviderJobState.COMPLETED:
                     async with asyncio.timeout(deadline - monotonic()):
-                        result = await safe_get(lambda: gateway.fetch_result(ref), sleep=sleep)
+                        result = await safe_get(
+                            lambda: gateway.fetch_result(ref), sleep=sleep, logger=logger
+                        )
                     break
                 if state in (ProviderJobState.FAILED, ProviderJobState.CANCELLED):
                     raise ProviderError(
@@ -368,11 +401,26 @@ async def generate_image(
     except ProviderError as exc:
         failure = _safe_error(exc.error, "Provider result failed")
     except TimeoutError:
+        # Local wait timeout — не HTTP timeout и не неопределённость submit.
+        event(
+            "local_wait_timeout",
+            level="WARNING",
+            details={
+                "stage": "wait",
+                "code": "JOB_TIMEOUT",
+                "wait_timeout_ms": int(wait_timeout * 1000),
+            },
+        )
         failure = JobError(code="JOB_TIMEOUT", message="Local image wait deadline exceeded")
     except (asyncio.CancelledError, KeyboardInterrupt) as exc:
         if isinstance(exc.__cause__, ImageHistoryError):
             raise
         interrupted = exc
+        event(
+            "wait_interrupted",
+            level="WARNING",
+            details={"stage": "wait", "code": "JOB_WAIT_INTERRUPTED"},
+        )
         failure = JobError(code="JOB_WAIT_INTERRUPTED", message="Local image wait interrupted")
     except Exception:
         failure = JobError(code="IMAGE_FINALIZATION_FAILED", message="Local image result failed")
@@ -392,15 +440,33 @@ async def safe_get[T](
     operation: Callable[[], Awaitable[T]],
     *,
     sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
+    logger: EventLogger | None = None,
 ) -> T:
-    """Three bounded attempts for retryable GET only; never accepts submit."""
+    """Three bounded attempts for retryable GET only; never accepts submit.
+
+    Событие `get_retry` — диагностика попытки, а не основание для новой попытки:
+    владелец повторов (ровно три для retryable GET) остаётся один, здесь же.
+    """
     for attempt in range(3):
         try:
             return await operation()
         except ProviderError as exc:
             if exc.error.retryable is not True or attempt == 2:
                 raise
-            await sleep(0.25 * (2**attempt))
+            delay = 0.25 * (2**attempt)
+            if logger is not None:
+                code = exc.error.code
+                logger.event(
+                    "get_retry",
+                    level="WARNING",
+                    details={
+                        "stage": "get",
+                        "code": code if _SAFE_CODE_RE.fullmatch(code) else "PROVIDER_ERROR",
+                        "attempt": attempt + 1,
+                        "delay_ms": int(delay * 1000),
+                    },
+                )
+            await sleep(delay)
     raise AssertionError("Unreachable")
 
 
@@ -601,7 +667,7 @@ _SAFE_PROVIDER_REASONS = frozenset({"noProvidersForModel"})
 
 
 def _safe_error(error: JobError, message: str) -> JobError:
-    code = error.code if re.fullmatch(r"[A-Z][A-Z0-9_]{0,63}", error.code) else "PROVIDER_ERROR"
+    code = error.code if _SAFE_CODE_RE.fullmatch(error.code) else "PROVIDER_ERROR"
     details: dict[str, object] = {}
     status = error.details.get("http_status")
     if type(status) is int and 100 <= status <= 599:

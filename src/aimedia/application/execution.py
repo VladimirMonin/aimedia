@@ -11,6 +11,7 @@ from pathlib import Path
 
 from aimedia.application.inputs.prepare import ReferenceSnapshot, validate_reference_content
 from aimedia.application.single_image import (
+    _SAFE_CODE_RE,
     ImageAttemptFailed,
     ImageExecutionSetup,
     ImageHistoryError,
@@ -41,6 +42,7 @@ from aimedia.domain.ports import (
 from aimedia.domain.refs import ProviderJobState
 from aimedia.domain.requests import ImageGenerationRequest
 from aimedia.domain.state import JobStatus
+from aimedia.logging import EventLogger
 
 RECOVERABLE_ERRORS = frozenset(
     {
@@ -87,6 +89,9 @@ class ImageServices:
     sync_gateway: Callable[[Job], PollingProviderGateway]
     download: Callable[[RemoteArtifact], Awaitable[bytes]]
     claim: Callable[[int], AbstractContextManager[None]]
+    # Диагностика на время команды (pass-through существующих seams); источник —
+    # composition root, не неявный mutable global.
+    logger: EventLogger | None = None
 
 
 def create_image_job(
@@ -149,6 +154,9 @@ async def execute_image(
         # Re-read after acquiring kernel ownership, before any paid work.
         if services.repository.get(job.id) != job or job.status is not JobStatus.CREATED:
             raise ImageHistoryError(job)
+        # Per-job immutable child context: два параллельных batch-Job не наследуют
+        # идентификатор соседа.
+        logger = services.logger.child(job_id=str(job.id)) if services.logger is not None else None
         return await generate_image(
             prepared.request,
             prepared.snapshots,
@@ -165,6 +173,7 @@ async def execute_image(
             relation=relation,
             poll_interval=poll_interval,
             wait_timeout=wait_timeout,
+            logger=logger,
         )
 
 
@@ -431,11 +440,32 @@ async def sync_image(job_id: int, services: ImageServices) -> SyncResult:
             raise InvalidParameterValueError("Нет известного remote execution для sync")
         if not can_sync(job):
             raise InvalidParameterValueError("Этот failure не восстанавливается в том же Job")
+        # Per-job immutable child context: параллельные Jobs не наследуют
+        # идентификатор соседа; storage events свои узкие правила сохраняют.
+        logger = services.logger.child(job_id=str(job_id)) if services.logger is not None else None
+        recovering = job.status is JobStatus.FAILED
         gateway = services.sync_gateway(job)
+
+        def recovery_event(name: str, **details: object) -> None:
+            if logger is not None and recovering:
+                logger.event(name, details={"stage": "sync", **details})
+
+        if recovering:
+            started: dict[str, object] = {}
+            previous_code = job.error.code if job.error is not None else None
+            if previous_code is not None and _SAFE_CODE_RE.fullmatch(previous_code):
+                started["previous_code"] = previous_code
+            recovery_event("recovery_started", **started)
         try:
-            state = await safe_get(lambda: gateway.get_status(job.remote_ref))  # type: ignore[arg-type]
+            state = await safe_get(
+                lambda: gateway.get_status(job.remote_ref),  # type: ignore[arg-type]
+                logger=logger,
+            )
             if state is ProviderJobState.COMPLETED:
-                result = await safe_get(lambda: gateway.fetch_result(job.remote_ref))  # type: ignore[arg-type]
+                result = await safe_get(
+                    lambda: gateway.fetch_result(job.remote_ref),  # type: ignore[arg-type]
+                    logger=logger,
+                )
                 options = read_output_options(job)
                 finished = await finish_image_result(
                     job,
@@ -449,6 +479,10 @@ async def sync_image(job_id: int, services: ImageServices) -> SyncResult:
                     recovery=job.status is JobStatus.FAILED,
                     raise_on_failure=True,
                 )
+                if finished.status is JobStatus.COMPLETED:
+                    recovery_event("recovery_completed")
+                else:
+                    recovery_event("recovery_failed", reason="attempt_failed")
                 return SyncResult(finished)
             if state is ProviderJobState.RUNNING and job.status is JobStatus.SUBMITTED:
                 return SyncResult(
@@ -459,11 +493,17 @@ async def sync_image(job_id: int, services: ImageServices) -> SyncResult:
                 )
             if state in (ProviderJobState.FAILED, ProviderJobState.CANCELLED):
                 error = JobError(code="REMOTE_GENERATION_FAILED", message="Remote image failed")
+                recovery_event(
+                    "recovery_failed", reason="remote_failed", code="REMOTE_GENERATION_FAILED"
+                )
                 return SyncResult(_fail(services.repository, job, error, datetime.now(UTC)), error)
             # FAILED remains terminal during a running observation; original error retained.
+            recovery_event("recovery_failed", reason="still_running")
             return SyncResult(job)
         except ImageAttemptFailed as exc:
+            recovery_event("recovery_failed", reason="attempt_failed", code=exc.error.code)
             return SyncResult(exc.job, exc.error)
         except ProviderError as exc:
             error = _safe_error(exc.error, "Provider sync failed")
+            recovery_event("recovery_failed", reason="attempt_failed", code=error.code)
             return SyncResult(_fail(services.repository, job, error, datetime.now(UTC)), error)

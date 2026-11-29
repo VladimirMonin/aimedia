@@ -43,6 +43,7 @@
 | [APP.image-execution](instructions/APP.image-execution.instructions.md) | Изменение batch/retry/sync, composition root, local Job locks и cross-process/crash tests |
 | [CLI.public-image](instructions/CLI.public-image.instructions.md) | Изменение публичных команд, argv/global flags, JSON/exit codes, config и subprocess CLI tests |
 | [HELP.atomic-resources](instructions/HELP.atomic-resources.instructions.md) | Изменение packaged atomic Markdown, topics/related, data-only directives и installed help |
+| [OBS.logging](instructions/OBS.logging.instructions.md) | Изменение диагностики: события/каналы stderr и bounded file sink, redaction и корреляция Job/команды, terminal events и устойчивость sink |
 | [WORKFLOW.native-pi-routing](instructions/WORKFLOW.native-pi-routing.instructions.md) | Делегирование реализации/аудита, выбор нативной модели, резерв и scope image-only |
 | [RELEASE.verified-tool](instructions/RELEASE.verified-tool.instructions.md) | Установка, повторная проверка или явно разрешённый refresh опубликованного uv tool: Git-тег/assets/provenance, scoped reinstall, offline/live evidence, бюджет, изоляция и cleanup |
 

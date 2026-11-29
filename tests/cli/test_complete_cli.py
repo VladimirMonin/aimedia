@@ -239,9 +239,11 @@ def offline_cli(tmp_path, monkeypatch):
     return CliRunner(), server, backends
 
 
-def invoke(runner, argv, code=0):
+def invoke(runner, argv, code=0, capture=None):
     response = runner.invoke(app, [*argv, "--json"])
     assert response.exit_code == code, (response.stdout, response.stderr, response.exception)
+    if capture is not None:
+        capture.append(response.stderr)
     payload = json.loads(response.stdout)
     assert "\x1b[" not in response.stdout
     assert CANARY not in response.stdout + response.stderr
@@ -493,6 +495,7 @@ def test_timeout_restart_sync_running_keeps_failed_then_completed_is_idempotent(
 ):
     runner, server, _ = offline_cli
     server.mode = "running"
+    generate_log = []
     job = invoke(
         runner,
         [
@@ -509,22 +512,148 @@ def test_timeout_restart_sync_running_keeps_failed_then_completed_is_idempotent(
             "0.025",
         ],
         6,
+        capture=generate_log,
     )["data"]["job"]
     assert job["remote_ref"] and job["error"]["code"] == "JOB_TIMEOUT"
-    observation = invoke(runner, ["jobs", "sync", str(job["id"])])
+
+    def events(text):
+        return [json.loads(line) for line in text.splitlines() if line.strip()]
+
+    # диагностика различает local wait timeout и recovery, связь с тем же Job видна
+    timeout_events = [
+        item for item in events(generate_log[0]) if item["event"] == "local_wait_timeout"
+    ]
+    assert timeout_events and timeout_events[-1]["job_id"] == str(job["id"])
+    assert timeout_events[-1]["details"] == {
+        "stage": "wait",
+        "code": "JOB_TIMEOUT",
+        "wait_timeout_ms": 25,
+    }
+    finished = [item for item in events(generate_log[0]) if item["event"] == "command_finished"]
+    assert finished and finished[-1]["details"]["exit_code"] == 6
+    assert finished[-1]["command"].endswith("image generate")
+
+    observation_log = []
+    observation = invoke(runner, ["jobs", "sync", str(job["id"])], capture=observation_log)
     assert observation["ok"] and "error" not in observation
     observed = observation["data"][0]
     assert observed["status"] == "failed" and observed["error"] == job["error"]
+    recovery = [
+        item for item in events(observation_log[0]) if item["event"].startswith("recovery_")
+    ]
+    assert [item["event"] for item in recovery] == ["recovery_started", "recovery_failed"]
+    assert all(item["job_id"] == str(job["id"]) for item in recovery)
+    assert recovery[0]["details"]["previous_code"] == "JOB_TIMEOUT"
+    assert recovery[1]["details"]["reason"] == "still_running"
+
+    refused_log = []
+    server.mode = "unauthorized"
+    invoke(runner, ["jobs", "sync", str(job["id"])], 4, capture=refused_log)
+    refused = [item for item in events(refused_log[0]) if item["event"].startswith("recovery_")]
+    assert [item["event"] for item in refused] == ["recovery_started", "recovery_failed"]
+    assert all(item["job_id"] == str(job["id"]) for item in refused)
+    assert refused[1]["details"]["reason"] == "attempt_failed"
+    assert refused[1]["details"]["code"] == "PROVIDER_AUTHENTICATION"
+
+    recovery_log = []
     server.mode = "complete"
-    recovered = invoke(runner, ["jobs", "sync", str(job["id"])])["data"][0]
+    recovered = invoke(runner, ["jobs", "sync", str(job["id"])], capture=recovery_log)["data"][0]
     assert recovered["status"] == "completed"
     assert recovered["recovery"]["previous_error"] == job["error"]
+    completed = [item for item in events(recovery_log[0]) if item["event"].startswith("recovery_")]
+    assert [item["event"] for item in completed] == ["recovery_started", "recovery_completed"]
+    assert all(item["job_id"] == str(job["id"]) for item in completed)
+    # подтверждённые cost/usage не теряются после отказов попыток восстановления
+    assert recovered["cost"] == {"amount": "3.000", "currency": "RUB"}
+    assert recovered["usage"] is not None
+
     before = list(server.calls)
-    assert invoke(runner, ["jobs", "sync", str(job["id"])])["data"][0] == recovered
+    final_log = []
+    final_sync = invoke(runner, ["jobs", "sync", str(job["id"])], capture=final_log)
+    assert final_sync["data"][0] == recovered
     assert server.calls == before
     assert sum(method == "POST" for method, _ in server.calls) == 1
+    assert not [item for item in events(final_log[0]) if item["event"].startswith("recovery_")]
     with DatabaseManager(tmp_path / "data" / "database.sqlite3") as manager:
         assert PeeweeJobRepository(manager).get(job["id"]).cost.amount == 3
+
+
+def test_batch_two_overlapping_jobs_keep_separate_correlation(tmp_path, offline_cli):
+    """Batch (L2): два перекрывающихся Job не наследуют идентификатор соседа.
+
+    Один Job завершается успешно, второй — контролируемым отказом скачивания;
+    Job IDs в диагностике не смешаны, per-job статусы согласованы с историей,
+    общий terminal корректен.
+    """
+    runner, server, _ = offline_cli
+    server.mode = "batch"
+    server.fail_second_download = True
+    first, second = tmp_path / "first.md", tmp_path / "second.md"
+    first.write_text("robot one", encoding="utf-8")
+    second.write_text("robot two", encoding="utf-8")
+    captured = []
+    payload = invoke(
+        runner,
+        [
+            "image",
+            "batch",
+            str(first),
+            str(second),
+            "--model",
+            MODEL,
+            "--allow-experimental",
+            "--concurrency",
+            "2",
+            "--poll-interval",
+            "0.01",
+        ],
+        9,
+        capture=captured,
+    )
+    assert payload["data"]["completed"] == 1 and payload["data"]["failed"] == 1
+    assert server.peak == 2  # оба Job реально перекрывались во времени
+    jobs = payload["data"]["jobs"]
+    done = next(job for job in jobs if job["status"] == "completed")
+    lost = next(job for job in jobs if job["status"] == "failed")
+    assert done["id"] != lost["id"]
+    assert lost["error"]["code"] == "ARTIFACT_DOWNLOAD_FAILED"
+
+    def records(text):
+        return [json.loads(line) for line in text.splitlines() if line.strip()]
+
+    all_records = records(captured[0]) + records(
+        (tmp_path / "data" / "logs" / "aimedia.log").read_text(encoding="utf-8")
+    )
+    ids = {str(done["id"]), str(lost["id"])}
+    # ни одна запись не несёт чужого или выдуманного идентификатора
+    assert {item.get("job_id") for item in all_records if item.get("job_id") is not None} <= ids
+    scoped = [item for item in all_records if item.get("job_id") in ids]
+    assert scoped
+    for item in scoped:
+        is_done = item["job_id"] == str(done["id"])
+        if item["event"] == "job_state_changed":
+            current = item["details"]["current_status"]
+            if current == "completed":
+                assert is_done
+            if current == "failed":
+                assert not is_done
+        if item["event"] in {"job_completed", "artifact_saved"}:
+            assert is_done
+    done_names = {item["event"] for item in scoped if item["job_id"] == str(done["id"])}
+    lost_names = {item["event"] for item in scoped if item["job_id"] == str(lost["id"])}
+    # индивидуальные terminal/status согласованы с историей
+    assert "job_completed" in done_names and "job_completed" not in lost_names
+    assert {"usage_recorded", "cost_recorded"} <= done_names
+    assert {"usage_recorded", "cost_recorded"} <= lost_names  # billing до download сохранён
+    finished = [item for item in all_records if item["event"] == "command_finished"]
+    assert finished and finished[-1]["details"]["exit_code"] == 9
+    assert finished[-1]["command"].endswith("image batch")
+    shown_done = subprocess_cli(tmp_path, ["jobs", "show", str(done["id"])])
+    shown_lost = subprocess_cli(tmp_path, ["jobs", "show", str(lost["id"])])
+    assert shown_done["status"] == "completed" and shown_done["cost"] is not None
+    assert shown_lost["status"] == "failed"
+    assert shown_lost["error"]["code"] == "ARTIFACT_DOWNLOAD_FAILED"
+    assert shown_lost["cost"] is not None
 
 
 @pytest.mark.parametrize("mode,exit_code", [("retry-get", 0), ("interrupt", 130)])

@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import io
 import json
+import re
 import sys
 import tomllib
 from collections.abc import Coroutine, Sequence
@@ -24,7 +25,7 @@ from aimedia.application.recovery import RecoveryReceipt, build_recovery_receipt
 from aimedia.application.single_image import ImageHistoryError
 from aimedia.domain.errors import DomainError, ProviderError
 from aimedia.domain.job import Job
-from aimedia.logging import finish_active, redact
+from aimedia.logging import active_logger, finish_active, redact
 from aimedia.presentation import PublicDocument, public_unconfirmed_execution_view
 from aimedia.registry.errors import RegistryError
 from aimedia.storage.errors import StorageError
@@ -253,6 +254,32 @@ def emit_history_failure(*, as_json: bool, code: str, message: str, job: Job) ->
     typer.echo(json.dumps(redact({"ok": False, "error": error}), ensure_ascii=False, default=str))
 
 
+# Машиночитаемое имя безопасно как имя класса: без пробелов, путей и текста.
+_FAULT_TYPE_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,63}\Z")
+
+
+def _log_unexpected_fault(exc: BaseException) -> None:
+    """Неожиданная внутренняя ошибка: безопасные type/stage/code, без args/traceback.
+
+    Prompt, локальные абсолютные пути, raw response и exception args/cause
+    запрещены даже DEBUG-уровнем: в запись попадает только проверенное имя
+    класса исключения, стадия и машинный код.
+    """
+    logger = active_logger()
+    if logger is None:
+        return
+    name = type(exc).__name__
+    logger.event(
+        "internal_error",
+        level="ERROR",
+        details={
+            "stage": "command",
+            "code": "INTERNAL_ERROR",
+            "error_type": name if _FAULT_TYPE_RE.fullmatch(name) else "Exception",
+        },
+    )
+
+
 class PublicGroup(TyperGroup):
     """The same boundary applies to installed entrypoint and CliRunner."""
 
@@ -268,11 +295,14 @@ class PublicGroup(TyperGroup):
         raw = list(sys.argv[1:] if args is None else args)
         as_json = _json_requested(raw)
         exit_code = 0
+        code: str | None = None
         local = None
         try:
             normalized, sources = normalize_args(raw)
             context = kwargs.setdefault("obj", {})
-            context.update(sources=sources, as_json=as_json, emitted=False)
+            context.update(
+                sources=sources, as_json=as_json, emitted=False, normalized_args=normalized
+            )
             local = context
             kwargs["standalone_mode"] = False
             if as_json and "--help" in normalized:
@@ -299,6 +329,7 @@ class PublicGroup(TyperGroup):
                 # Locked Typer converts KeyboardInterrupt into return code 130
                 # even in non-standalone mode. Emit the missing public result.
                 if result == 130 and not context.get("emitted"):
+                    code = "JOB_WAIT_INTERRUPTED"
                     emit(
                         as_json=as_json,
                         ok=False,
@@ -346,6 +377,7 @@ class PublicGroup(TyperGroup):
                 message="История не подтверждена; повторный submit запрещён",
                 job=exc.job,
             )
+            code = "DATABASE_ERROR"
             exit_code = 8
             raise SystemExit(exit_code) from None
         except StorageError:
@@ -362,12 +394,15 @@ class PublicGroup(TyperGroup):
                 "OUTPUT_WRITE_FAILED",
                 "Локальная файловая операция не выполнена",
             )
-        except Exception:
+        except Exception as exc:
             exit_code, code, message = 1, "INTERNAL_ERROR", "Непредвиденная внутренняя ошибка"
+            _log_unexpected_fault(exc)
         finally:
             if local and local.get("application"):
                 local["application"].close()
-            finish_active(exit_code)
+            if code is None and local and isinstance(local.get("error_code"), str):
+                code = local["error_code"]
+            finish_active(exit_code, code)
         # Click's standalone boundary must not print usage before our JSON.
         # super.main below is always invoked with standalone_mode=False.
         emit(as_json=as_json, ok=False, error={"code": code, "message": message, "details": {}})

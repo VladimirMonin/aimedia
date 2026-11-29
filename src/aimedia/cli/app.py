@@ -1,12 +1,9 @@
 """Корневое приложение CLI aimedia.
 
-На E01 приложение содержит только `version` и короткий `--help`; эти команды
-работают без API key, базы данных и сети. Полное дерево команд из `04` появится
-на E09.
-
-Диагностика (`app_started`, `config_loaded`, `command_finished`) направляется в
-stderr. В режиме `--json` stdout содержит единственный JSON-документ и не
-загрязняется диагностическими записями.
+Команды работают без обязательного API key для локальных операций. Диагностика
+(`app_started`, `config_loaded`, `command_finished` и события подсистем) идёт в
+stderr и bounded file-журнал; в режиме `--json` stdout содержит единственный
+JSON-документ и не загрязняется диагностическими записями.
 """
 
 from __future__ import annotations
@@ -15,15 +12,16 @@ import json
 import sys
 import tomllib
 from pathlib import Path
+from typing import Any
 
 import typer
 from pydantic import ValidationError
 from pydantic_settings import SettingsError
 
-from aimedia import __version__
+from aimedia import __version__, paths
 from aimedia.bootstrap import LocalApplication
 from aimedia.cli.commands import register
-from aimedia.cli.runtime import PublicGroup, emit
+from aimedia.cli.runtime import VALUE_OPTIONS, PublicGroup, emit
 from aimedia.config import Settings
 from aimedia.logging import (
     EventLogger,
@@ -70,17 +68,48 @@ def _build_settings(
     )
 
 
+def _leaf_command_names(ctx: typer.Context) -> list[str]:
+    """Имена фактической leaf-команды из разобранных команд Click/Typer.
+
+    Имена разрешаются через зарегистрированное дерево команд (`get_command` по
+    токенам нормализованных аргументов), а не восстанавливаются из raw argv:
+    значения опций пропускаются, поэтому `image generate`, `image batch`,
+    `jobs show` и `jobs sync` различимы без утечки значений опций.
+    """
+    names: list[str] = []
+    command: Any = ctx.command
+    tokens = list((ctx.obj or {}).get("normalized_args") or ())
+    index = 0
+    while index < len(tokens):
+        token = tokens[index]
+        index += 1
+        if token == "--":
+            break
+        key, separator, _ = token.partition("=")
+        if key in VALUE_OPTIONS and not separator:
+            index += 1  # значение опции не является именем команды
+            continue
+        if separator or token.startswith("-"):
+            continue
+        get_command = getattr(command, "get_command", None)
+        resolved = get_command(ctx, token) if get_command is not None else None
+        if resolved is None:
+            break
+        names.append(resolved.name or token)
+        command = resolved
+        if getattr(command, "commands", None) is None:
+            break
+    return names
+
+
 def _command_path(ctx: typer.Context) -> str:
     """Нормализованный путь команды без значений опций.
 
-    В `app_started` запрещено писать сырой `sys.argv`: он содержит значения опций,
-    которыми может быть ключ (например `--log-level <secret>`). Логируется только
-    имя приложения и имя вызванной подкоманды.
+    В `app_started`/`command_finished` запрещено писать сырой `sys.argv`: он
+    содержит значения опций, которыми может быть ключ (например `--prompt` с
+    текстом). Логируется только имя приложения и разобранный путь leaf-команды.
     """
-    parts = [ctx.command_path]
-    if ctx.invoked_subcommand:
-        parts.append(ctx.invoked_subcommand)
-    return " ".join(parts)
+    return " ".join([ctx.command_path, *_leaf_command_names(ctx)])
 
 
 def _safe_settings_message(exc: Exception) -> str:
@@ -103,12 +132,16 @@ def _safe_settings_message(exc: Exception) -> str:
     )
 
 
-def _configure_run(settings: Settings, *, command: str) -> EventLogger:
-    """Настроить диагностику и записать стартовые события."""
+def _configure_run(
+    settings: Settings, *, command: str, log_file: Path | None = None
+) -> EventLogger:
+    """Настроить диагностику, записать стартовые события и вернуть logger owner."""
     secret = settings.resolve_api_key()
     logger = configure_diagnostics(
         level=settings.log_level,
         secrets=(secret,) if secret else (),
+        command=command,
+        log_file=log_file,
     )
     activate(logger)
     logger.app_started(command=command, version=__version__)
@@ -171,9 +204,15 @@ def _root(
             },
         )
         raise typer.Exit(code=CONFIG_ERROR_EXIT_CODE) from None
-    _configure_run(settings, command=_command_path(ctx))
+    command = _command_path(ctx)
+    leaf = _leaf_command_names(ctx)
+    # Обычная help/version — без side effects: file sink для них не открывается.
+    log_file = (
+        None if not leaf or leaf[-1] in {"version", "help"} else paths.log_file(settings.data_dir)
+    )
+    logger = _configure_run(settings, command=command, log_file=log_file)
     ctx.obj.update(
-        application=LocalApplication(settings),
+        application=LocalApplication(settings, logger=logger),
         provider=provider,
         as_json=json_output,
         no_color=no_color,

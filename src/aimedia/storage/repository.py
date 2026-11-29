@@ -221,16 +221,21 @@ class PeeweeJobRepository:
 
     Repository не открывает соединений: менеджер проверяет владение и открытое
     состояние при каждом публичном вызове.
-    Диагностика (`job_created`, `job_state_changed`, `remote_ref_saved`) включается
-    необязательным `logger` в `save` (E04, C06c1). Ожидаемая блокировка SQLite
-    (`busy_timeout` истёк) становится типизированной `DatabaseBusyError`: локальный
-    отказ записи не смешивается с отказом provider.
+    Диагностика (`job_created`, `job_state_changed`, `remote_ref_saved`,
+    `usage_recorded`, `cost_recorded`) включается необязательным `logger` (E04,
+    C06c1). Инъекция на время команды — один способ: logger живёт в этом
+    инфраструктурном instance (создаётся composition root); доменный порт
+    `JobRepository` зависимости от CLI/logger не приобретает. Явный `logger` в
+    `save` — точечное переопределение для отдельного вызова. Ожидаемая блокировка
+    SQLite (`busy_timeout` истёк) становится типизированной `DatabaseBusyError`:
+    локальный отказ записи не смешивается с отказом provider.
     """
 
-    def __init__(self, manager: DatabaseManager) -> None:
+    def __init__(self, manager: DatabaseManager, *, logger: EventLogger | None = None) -> None:
         if not isinstance(manager, DatabaseManager):
             raise TypeError("PeeweeJobRepository требует DatabaseManager")
         self._manager = manager
+        self._logger = logger
 
     @property
     def _database(self) -> SqliteDatabase:
@@ -280,7 +285,9 @@ class PeeweeJobRepository:
             if not is_database_busy(exc):
                 raise
             raise DatabaseBusyError() from exc
-        self._log_save(logger, previous=previous, saved=saved)
+        self._log_save(
+            logger if logger is not None else self._logger, previous=previous, saved=saved
+        )
         return saved
 
     @staticmethod

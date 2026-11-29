@@ -62,6 +62,8 @@ def result(ctx: typer.Context, data: object) -> None:
 def job_result(ctx: typer.Context, job: Job) -> None:
     ctx.obj["emitted"] = True
     error = public_error_view(job.error) if job.error else None
+    if job.error is not None:
+        ctx.obj["error_code"] = job.error.code
     emit(
         PublicDocument(
             {
@@ -87,6 +89,7 @@ def interrupted_history_result(ctx: typer.Context, snapshot: Job) -> NoReturn:
     `history_confirmed:false`.
     """
     ctx.obj["emitted"] = True
+    ctx.obj["error_code"] = "JOB_WAIT_INTERRUPTED"
     as_json = bool(ctx.obj["as_json"])
     confirmed = False
     if snapshot.id is not None:
@@ -154,8 +157,8 @@ def prepare(
     max_images: int,
     seed: int | None,
 ) -> PreparedImage:
-    compiled = PromptCompiler().compile(sources)
-    snapshots = snapshot_reference_images(images)
+    compiled = PromptCompiler().compile(sources, logger=local(ctx).logger)
+    snapshots = snapshot_reference_images(images, logger=local(ctx).logger)
     canonical = model
     try:
         canonical = local(ctx).resolver.canonical_id(model)
@@ -447,6 +450,7 @@ def jobs_sync(
         error=error,
     )
     if failure:
+        ctx.obj["error_code"] = failure.code
         raise typer.Exit(job_exit(failure.code))
 
 

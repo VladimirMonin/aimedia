@@ -8,8 +8,10 @@ JSON-режиме — единственному). Диагностика идё
 
 from __future__ import annotations
 
+import importlib
 import json
 import logging
+import os
 import re
 import sys
 import time
@@ -19,8 +21,10 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
+from enum import StrEnum
+from pathlib import Path
 from types import TracebackType
-from typing import Any, TextIO
+from typing import Any, BinaryIO, TextIO
 from urllib.parse import unquote_plus
 
 from aimedia.usage_metrics import INT_METRIC_KEYS as _INT_METRIC_KEYS
@@ -114,6 +118,256 @@ LEVEL_ORDER: Mapping[str, int] = {
 
 _CORRELATION: ContextVar[Mapping[str, Any]] = ContextVar("aimedia_log_correlation")
 _CORRELATION.set({})
+
+# Машиночитаемый код (ошибки, причины) безопасен как имя: без пробелов и текста.
+_MACHINE_CODE_RE = re.compile(r"[A-Z][A-Z0-9_]{0,63}\Z")
+
+# Ограниченный local file sink (карточка L2, `docs/plans/logging-contract.md`):
+# предлагаемая политика L2 — ротация и лимит одной записи JSONL-журнала. Лимиты
+# живут здесь (владелец file sink), а не в `aimedia.paths`: этот модуль достижим
+# из application, которому запрещён platformdirs (`tests/architecture`).
+LOG_MAX_FILE_BYTES = 5 * 1024 * 1024
+LOG_BACKUP_COUNT = 3
+LOG_MAX_RECORD_BYTES = 16 * 1024
+
+DIAGNOSTICS_UNAVAILABLE_EVENT = "diagnostics_unavailable"
+STDLIB_EVENT_NAME = "stdlib_log"
+
+
+class DiagnosticsUnavailableReason(StrEnum):
+    """Enum-причина недоступности диагностического канала.
+
+    В событие `diagnostics_unavailable` попадает только это значение: текст
+    исключения (args, пути, сообщения) запрещён на любом уровне.
+    """
+
+    SERIALIZE_FAILED = "serialize_failed"
+    WRITE_FAILED = "write_failed"
+    FLUSH_FAILED = "flush_failed"
+    OPEN_FAILED = "open_failed"
+    UNSAFE_PATH = "unsafe_path"
+    LOCKED = "locked"
+
+
+@dataclass(frozen=True)
+class LogFilePolicy:
+    """Ограничения bounded file sink (предлагаемая политика L2).
+
+    `max_file_bytes` — порог ротации, `backup_count` — число backup-файлов
+    `aimedia.log.N`, `max_record_bytes` — лимит одной записи: превышение даёт
+    безопасную краткую запись, а не побайтовое обрезание JSON.
+    """
+
+    max_file_bytes: int = LOG_MAX_FILE_BYTES
+    backup_count: int = LOG_BACKUP_COUNT
+    max_record_bytes: int = LOG_MAX_RECORD_BYTES
+
+    def __post_init__(self) -> None:
+        if self.max_file_bytes <= 0 or self.max_record_bytes <= 0 or self.backup_count < 1:
+            raise ValueError("LogFilePolicy требует положительных лимитов")
+
+
+@dataclass
+class _ChannelState:
+    """Отказавшие каналы одного вызова команды и флаг единичного уведомления."""
+
+    failed: set[str] = field(default_factory=set)
+    unavailable_notified: bool = False
+    closed: bool = False
+
+
+class _FileSinkRefused(Exception):
+    """File sink недоступен: отключается только канал журнала, не команда."""
+
+    def __init__(self, reason: DiagnosticsUnavailableReason) -> None:
+        super().__init__(reason.value)
+        self.reason = reason
+
+
+def _serialize_record(record: Mapping[str, Any]) -> str:
+    """Сериализовать запись одной JSONL-строкой; незнакомый объект редактируется."""
+    return json.dumps(record, ensure_ascii=False, default=lambda _value: REDACTED) + "\n"
+
+
+def _compact_record(record: Mapping[str, Any], original_bytes: int) -> dict[str, Any]:
+    """Краткая безопасная запись вместо побайтового обрезания JSON.
+
+    Сохраняются event/identity (верхнеуровневые поля) и outcome (целочисленный
+    `exit_code` из details), а сам факт сокращения помечается явно.
+    """
+    compact: dict[str, Any] = {
+        key: record[key]
+        for key in (
+            "timestamp_utc",
+            "level",
+            "event",
+            "component",
+            "command",
+            "job_id",
+            "provider",
+            "remote_operation",
+            "remote_job_id",
+            "duration_ms",
+        )
+        if key in record
+    }
+    details: dict[str, Any] = {
+        "details_truncated": True,
+        "original_size_bytes": int(original_bytes),
+    }
+    raw_details = record.get("details")
+    if isinstance(raw_details, Mapping):
+        outcome = raw_details.get("exit_code")
+        if type(outcome) is int:
+            details["exit_code"] = outcome
+    compact["details"] = details
+    return compact
+
+
+def _release_log_lock(lock_stream: BinaryIO) -> None:
+    """Снять OS-lock владения журналом; сбой unlock не влияет на исход команды."""
+    try:
+        lock_stream.seek(0)
+        if sys.platform == "win32":
+            import msvcrt
+
+            msvcrt.locking(lock_stream.fileno(), msvcrt.LK_UNLCK, 1)
+        else:
+            fcntl = importlib.import_module("fcntl")
+
+            fcntl.flock(lock_stream.fileno(), fcntl.LOCK_UN)
+    except OSError:
+        pass
+
+
+class _FileLogSink:
+    """Bounded JSONL-журнал: один writer на data-root, ротация, лимит записи.
+
+    Владение журналом — отдельный неблокирующий OS-lock на время команды
+    (Windows `msvcrt` byte lock / POSIX `flock`, подход `storage.ownership`, не
+    Job lock и не SQLite): второй процесс не ждёт чужой команды и не вращает
+    чужой открытый файл. Lock-файл не удаляется. Каждый сбой возвращается
+    enum-причиной и изолируется вызывающим `EventLogger`.
+    """
+
+    def __init__(
+        self,
+        path: Path,
+        policy: LogFilePolicy,
+        stream: BinaryIO,
+        lock_stream: BinaryIO,
+        size: int,
+    ) -> None:
+        self._path = path
+        self._policy = policy
+        self._stream = stream
+        self._lock_stream = lock_stream
+        self._size = size
+
+    @classmethod
+    def open(cls, path: Path, policy: LogFilePolicy) -> _FileLogSink:
+        """Проверить redirects/symlink/junction и взять ownership ДО открытия файла."""
+        directory = path.parent
+        for component in (directory, *directory.parents):
+            if component.is_symlink() or component.is_junction():
+                raise _FileSinkRefused(DiagnosticsUnavailableReason.UNSAFE_PATH)
+        try:
+            directory.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            raise _FileSinkRefused(DiagnosticsUnavailableReason.OPEN_FAILED) from None
+        if path.is_symlink() or path.is_junction() or (path.exists() and not path.is_file()):
+            raise _FileSinkRefused(DiagnosticsUnavailableReason.UNSAFE_PATH)
+        lock_path = Path(str(path) + ".lock")
+        if lock_path.is_symlink() or lock_path.is_junction():
+            raise _FileSinkRefused(DiagnosticsUnavailableReason.UNSAFE_PATH)
+        try:
+            lock_stream = lock_path.open("a+b")
+        except OSError:
+            raise _FileSinkRefused(DiagnosticsUnavailableReason.OPEN_FAILED) from None
+        try:
+            # Never truncate: a Windows byte-range lock needs a stable first byte.
+            if lock_stream.seek(0, os.SEEK_END) == 0:
+                lock_stream.write(b"\0")
+                lock_stream.flush()
+            lock_stream.seek(0)
+            if sys.platform == "win32":
+                import msvcrt
+
+                msvcrt.locking(lock_stream.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                fcntl = importlib.import_module("fcntl")
+
+                fcntl.flock(lock_stream.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            lock_stream.close()
+            raise _FileSinkRefused(DiagnosticsUnavailableReason.LOCKED) from None
+        try:
+            stream = path.open("ab")
+            size = stream.seek(0, os.SEEK_END)
+        except OSError:
+            _release_log_lock(lock_stream)
+            lock_stream.close()
+            raise _FileSinkRefused(DiagnosticsUnavailableReason.OPEN_FAILED) from None
+        return cls(path, policy, stream, lock_stream, size)
+
+    def write_record(self, record: Mapping[str, Any]) -> DiagnosticsUnavailableReason | None:
+        """Записать событие одной JSONL-строкой; сбой возвращается enum-причиной."""
+        try:
+            line = _serialize_record(record)
+            encoded = line.encode("utf-8")
+            if len(encoded) > self._policy.max_record_bytes:
+                line = _serialize_record(_compact_record(record, len(encoded)))
+                encoded = line.encode("utf-8")
+        except Exception:
+            return DiagnosticsUnavailableReason.SERIALIZE_FAILED
+        try:
+            if self._size > 0 and self._size + len(encoded) > self._policy.max_file_bytes:
+                failure = self._rollover()
+                if failure is not None:
+                    return failure
+            self._stream.write(encoded)
+        except Exception:
+            return DiagnosticsUnavailableReason.WRITE_FAILED
+        self._size += len(encoded)
+        try:
+            self._stream.flush()
+        except Exception:
+            return DiagnosticsUnavailableReason.FLUSH_FAILED
+        return None
+
+    def _rollover(self) -> DiagnosticsUnavailableReason | None:
+        """Ограниченная ротация: текущий файл и не более `backup_count` backup-файлов."""
+        try:
+            self._stream.close()
+            for index in range(self._policy.backup_count, 0, -1):
+                older = Path(f"{self._path}.{index}")
+                if index == self._policy.backup_count:
+                    older.unlink(missing_ok=True)
+                elif older.exists():
+                    older.replace(Path(f"{self._path}.{index + 1}"))
+            if self._path.exists():
+                self._path.replace(Path(f"{self._path}.1"))
+            self._stream = self._path.open("ab")
+            self._size = 0
+        except Exception:
+            return DiagnosticsUnavailableReason.WRITE_FAILED
+        return None
+
+    def close(self) -> None:
+        """Flush, close и снятие ownership; вызывается ровно один раз на команду."""
+        try:
+            self._stream.flush()
+        except Exception:
+            pass
+        try:
+            self._stream.close()
+        except Exception:
+            pass
+        _release_log_lock(self._lock_stream)
+        try:
+            self._lock_stream.close()
+        except Exception:
+            pass
 
 
 def _correlation_snapshot() -> dict[str, Any]:
@@ -327,6 +581,8 @@ class EventLogger:
     secrets: tuple[str, ...] = ()
     min_level: str = "INFO"
     context: EventContext = field(default_factory=EventContext)
+    file_sink: _FileLogSink | None = None
+    state: _ChannelState = field(default_factory=_ChannelState)
 
     def child(self, **context: Any) -> EventLogger:
         """Вернуть логгер с расширенной корреляцией, не меняя исходный."""
@@ -352,8 +608,43 @@ class EventLogger:
         """Собрать и (при достаточном уровне) записать событие, вернув запись.
 
         `omit_correlation_fields` удаляет унаследованные поля для событий, где
-        значение нельзя безопасно брать из context или correlation.
+        значение нельзя безопасно брать из context или correlation. Сериализация,
+        write, flush, rotation и close изолированы в этом owner-е: сбой любого
+        канала не выходит наружу и не меняет продуктовый результат команды.
         """
+        try:
+            record = self._build_record(
+                event,
+                level=level,
+                details=details,
+                exc=exc,
+                duration_ms=duration_ms,
+                omit_correlation_fields=omit_correlation_fields,
+                overrides=overrides,
+            )
+        except Exception:
+            # Идентичность события сохраняется даже при отказе сборки записи.
+            record = {
+                "timestamp_utc": _utc_now(),
+                "level": level,
+                "event": event,
+                "component": self.component,
+            }
+        if self.allows(level):
+            self.deliver(record)
+        return record
+
+    def _build_record(
+        self,
+        event: str,
+        *,
+        level: str,
+        details: Mapping[str, Any] | None,
+        exc: BaseException | None,
+        duration_ms: int | None,
+        omit_correlation_fields: Sequence[str],
+        overrides: Mapping[str, Any],
+    ) -> dict[str, Any]:
         effective: dict[str, Any] = {
             name: getattr(self.context, name) for name in _CORRELATION_FIELDS
         }
@@ -380,11 +671,98 @@ class EventLogger:
             record["duration_ms"] = int(duration_ms)
         if safe_details:
             record["details"] = safe_details
-
-        if self.allows(level):
-            self.stream.write(json.dumps(record, ensure_ascii=False) + "\n")
-            self.stream.flush()
         return record
+
+    def deliver(self, record: Mapping[str, Any]) -> None:
+        """Передать готовую запись в каналы; отказ канала изолирован и ограничен."""
+        state = self.state
+        if state.closed:
+            # После close поздние записи не дают ложных `diagnostics_unavailable`
+            # и не пишут в закрытый sink.
+            return
+        if "stderr" not in state.failed:
+            reason = self._write_stream(record)
+            if reason is not None:
+                self._mark_failed("stderr", reason)
+        if self.file_sink is not None and "file" not in state.failed:
+            reason = self.file_sink.write_record(record)
+            if reason is not None:
+                self._mark_failed("file", reason)
+
+    def _write_stream(self, record: Mapping[str, Any]) -> DiagnosticsUnavailableReason | None:
+        try:
+            line = _serialize_record(record)
+        except Exception:
+            return DiagnosticsUnavailableReason.SERIALIZE_FAILED
+        try:
+            self.stream.write(line)
+        except Exception:
+            return DiagnosticsUnavailableReason.WRITE_FAILED
+        try:
+            self.stream.flush()
+        except Exception:
+            return DiagnosticsUnavailableReason.FLUSH_FAILED
+        return None
+
+    def _mark_failed(self, channel: str, reason: DiagnosticsUnavailableReason) -> None:
+        self.state.failed.add(channel)
+        self._report_unavailable(channel, reason)
+
+    def _report_unavailable(self, channel: str, reason: DiagnosticsUnavailableReason) -> None:
+        """Одно ограниченное безопасное событие на отказ канала, без рекурсии.
+
+        При отказе обоих каналов продуктовый исход команды просто сохраняется:
+        писать некуда, повторных попыток и рекурсивного логирования нет.
+        """
+        state = self.state
+        if state.unavailable_notified:
+            return
+        targets = [name for name in ("stderr", "file") if name not in state.failed]
+        if self.file_sink is None:
+            targets = [name for name in targets if name != "file"]
+        if not targets:
+            return
+        state.unavailable_notified = True
+        notice: dict[str, Any] = {
+            "timestamp_utc": _utc_now(),
+            "level": "WARNING",
+            "event": DIAGNOSTICS_UNAVAILABLE_EVENT,
+            "component": self.component,
+            "details": {"channel": channel, "reason": reason.value},
+        }
+        for name in _CORRELATION_FIELDS:
+            value = getattr(self.context, name)
+            if value is not None:
+                notice[name] = redact_text(str(value), self.secrets)
+        for target in targets:
+            try:
+                if target == "stderr":
+                    self.stream.write(_serialize_record(notice))
+                    self.stream.flush()
+                elif self.file_sink is not None:
+                    self.file_sink.write_record(notice)
+            except Exception:
+                return
+
+    def close(self) -> None:
+        """Снять stdlib-handler и освободить ресурсы; сбой close изолирован.
+
+        Handler снимается, а вместо него остаётся `NullHandler`: поздние
+        `aimedia.*`-записи (включая дочерние логгеры) не доходят до закрытого
+        sink (ложных `diagnostics_unavailable` нет) и не уходят в
+        `logging.lastResort` сырым текстом мимо редакции.
+        """
+        self.state.closed = True
+        stdlib_logger = logging.getLogger("aimedia")
+        for handler in list(stdlib_logger.handlers):
+            if isinstance(handler, _JsonEventHandler):
+                stdlib_logger.removeHandler(handler)
+        stdlib_logger.addHandler(logging.NullHandler())
+        if self.file_sink is not None:
+            try:
+                self.file_sink.close()
+            except Exception:
+                pass
 
     def app_started(self, *, command: str, version: str) -> dict[str, Any]:
         """Событие запуска команды. Не содержит конфигурационных значений."""
@@ -398,12 +776,24 @@ class EventLogger:
         """Событие загрузки конфигурации: только имена источников, без значений."""
         return self.event("config_loaded", details={"sources": list(sources)})
 
-    def command_finished(self, *, exit_code: int, duration_ms: int) -> dict[str, Any]:
-        """Событие окончания команды с её итоговым exit code."""
+    def command_finished(
+        self, *, exit_code: int, duration_ms: int, error_code: str | None = None
+    ) -> dict[str, Any]:
+        """Terminal вызова команды: INFO для успеха, WARNING для отказа, ERROR для fault.
+
+        На WARNING/ERROR сохраняется машинный код ошибки, а не только пустой
+        stderr: exit code остаётся продуктовым исходом, `error_code` — его
+        безопасное имя.
+        """
+        level = "INFO" if exit_code == 0 else ("ERROR" if exit_code == 1 else "WARNING")
+        details: dict[str, Any] = {"exit_code": int(exit_code)}
+        if error_code is not None and _MACHINE_CODE_RE.fullmatch(error_code):
+            details["error_code"] = error_code
         return self.event(
             "command_finished",
+            level=level,
             duration_ms=duration_ms,
-            details={"exit_code": int(exit_code)},
+            details=details,
         )
 
 
@@ -450,28 +840,84 @@ class RedactingFilter(logging.Filter):
         return True
 
 
+class _JsonEventHandler(logging.Handler):
+    """Строка stdlib-логирования `aimedia.*` в том же JSON-контракте, что события.
+
+    Фильтр `RedactingFilter` заменяет `exc_info`/`stack_info` отредактированным
+    текстом до этого форматирования, поэтому запись с `exc_info` не обходит
+    политику редакции, а рядом с JSONL не появляется строковый формат.
+    """
+
+    def __init__(self, logger: EventLogger) -> None:
+        super().__init__()
+        self._logger = logger
+
+    def emit(self, record: logging.LogRecord) -> None:
+        try:
+            details: dict[str, Any] = {"message": record.getMessage()}
+            if record.exc_text:
+                details["exception"] = record.exc_text
+            if record.stack_info:
+                details["stack"] = record.stack_info
+            # Уровень logger owner-а — последний фильтр: stdlib-запись дочернего
+            # логгера с пониженным уровнем не обходит `min_level`.
+            if self._logger.allows(record.levelname):
+                self._logger.deliver(
+                    {
+                        "timestamp_utc": datetime.fromtimestamp(record.created, UTC)
+                        .isoformat(timespec="milliseconds")
+                        .replace("+00:00", "Z"),
+                        "level": record.levelname,
+                        "event": STDLIB_EVENT_NAME,
+                        "component": record.name,
+                        "details": details,
+                    }
+                )
+        except Exception:
+            return
+
+
 def configure_diagnostics(
     *,
     level: str = "INFO",
     secrets: Sequence[str] = (),
     stream: TextIO | None = None,
+    command: str | None = None,
+    log_file: Path | None = None,
+    file_policy: LogFilePolicy | None = None,
 ) -> EventLogger:
-    """Настроить диагностический канал и вернуть логгер событий."""
+    """Настроить диагностические каналы (stderr + bounded file) и вернуть логгер.
+
+    Каналы независимы: отказ журнального пути отключает только file sink, а stderr
+    и продуктовый исход команды сохраняются (одно безопасное событие
+    `diagnostics_unavailable` с enum-причиной). Обычная справка и `version`
+    вызываются без file sink — без side effects на файловой системе.
+    """
     target = stream if stream is not None else sys.stderr
+    file_sink: _FileLogSink | None = None
+    refusal: DiagnosticsUnavailableReason | None = None
+    if log_file is not None:
+        try:
+            file_sink = _FileLogSink.open(Path(log_file), file_policy or LogFilePolicy())
+        except _FileSinkRefused as exc:
+            refusal = exc.reason
     event_logger = EventLogger(
         stream=target,
         secrets=tuple(s for s in secrets if s),
         min_level=level,
+        context=EventContext(command=command),
+        file_sink=file_sink,
     )
 
     stdlib_logger = logging.getLogger("aimedia")
     stdlib_logger.handlers.clear()
-    handler = logging.StreamHandler(target)
-    handler.setFormatter(logging.Formatter("%(levelname)s %(name)s %(message)s"))
+    handler = _JsonEventHandler(event_logger)
     handler.addFilter(RedactingFilter(event_logger.secrets))
     stdlib_logger.addHandler(handler)
     stdlib_logger.setLevel(LEVEL_ORDER.get(level, LEVEL_ORDER["INFO"]))
     stdlib_logger.propagate = False
+    if refusal is not None:
+        event_logger._mark_failed("file", refusal)
     return event_logger
 
 
@@ -495,11 +941,20 @@ def active_logger() -> EventLogger | None:
     return None if state is None else state.logger
 
 
-def finish_active(exit_code: int) -> dict[str, Any] | None:
-    """Записать `command_finished` и снять активацию текущего контекста."""
+def finish_active(exit_code: int, error_code: str | None = None) -> dict[str, Any] | None:
+    """Записать единственный terminal и освободить ресурсы; идемпотентно.
+
+    Повторный вызов (cleanup консольной точки входа) ничего не пишет и не
+    закрывает ресурсы дважды.
+    """
     state = _ACTIVE.get()
     if state is None:
         return None
     _ACTIVE.set(None)
     duration_ms = int((time.monotonic() - state.started_monotonic) * 1000)
-    return state.logger.command_finished(exit_code=exit_code, duration_ms=duration_ms)
+    try:
+        return state.logger.command_finished(
+            exit_code=exit_code, duration_ms=duration_ms, error_code=error_code
+        )
+    finally:
+        state.logger.close()

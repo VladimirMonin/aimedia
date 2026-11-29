@@ -26,11 +26,13 @@ from aimedia.domain.job import Job
 from aimedia.domain.refs import ProviderModelBinding
 from aimedia.domain.requests import ImageGenerationRequest
 from aimedia.domain.state import JobStatus
+from aimedia.logging import EventLogger
 from aimedia.presentation import public_job_view
 from aimedia.providers.polza.download import PolzaArtifactDownloader
 from aimedia.providers.polza.gateway import PolzaProviderGateway
 from aimedia.registry.builtin import load_builtin_registry
 from aimedia.registry.errors import RegistryError
+from aimedia.registry.events import log_model_resolved, log_registry_loaded
 from aimedia.registry.models import EffectiveModelDefinition, Family, ModelStatus
 from aimedia.registry.resolver import ModelResolver
 from aimedia.registry.validator import validate_model_request
@@ -48,13 +50,18 @@ MAX_ARTIFACT_BYTES = 64 * 1024 * 1024
 
 
 class LocalApplication:
-    def __init__(self, settings: Settings) -> None:
+    def __init__(self, settings: Settings, *, logger: EventLogger | None = None) -> None:
         self.settings = settings
+        # Один logger на время команды передаётся существующим optional-logger
+        # seams (registry/input/storage/artifact/application); неявного mutable
+        # global источника диагностики нет.
+        self.logger = logger
         self.records = load_builtin_registry()
+        log_registry_loaded(logger, self.records)
         self.resolver = ModelResolver(self.records)
         self._manager: DatabaseManager | None = None
         self.inputs = LocalManagedInputStorage(data_root=settings.data_dir)
-        self.artifacts = PillowArtifactStorage(data_root=settings.data_dir)
+        self.artifacts = PillowArtifactStorage(data_root=settings.data_dir, logger=logger)
 
     def history(self) -> PeeweeJobRepository:
         if self._manager is None:
@@ -67,9 +74,9 @@ class LocalApplication:
             except OSError as exc:
                 raise StorageError("Не удалось открыть каталог истории") from exc
             manager = DatabaseManager(root / "database.sqlite3")
-            manager.open()
+            manager.open(logger=self.logger)
             self._manager = manager
-        return PeeweeJobRepository(self._manager)
+        return PeeweeJobRepository(self._manager, logger=self.logger)
 
     def search(
         self, query: str, *, limit: int = 20, status: JobStatus | None = None
@@ -162,7 +169,8 @@ class LocalApplication:
             effective = self.resolver.resolve(request.model.id, request.provider.id)
         except RegistryError:
             raise UnknownModelError("Модель/provider не найдены в каталоге") from None
-        validate_model_request(effective, request)
+        log_model_resolved(self.logger, effective)
+        validate_model_request(effective, request, logger=self.logger)
         if effective.status is ModelStatus.EXPERIMENTAL and not allow_experimental:
             raise InvalidParameterValueError(
                 "Модель не проверена live; требуется --allow-experimental"
@@ -251,10 +259,13 @@ class LocalApplication:
         allow_experimental: bool = False,
     ) -> Iterator[ImageServices]:
         logging.getLogger("httpx").setLevel(logging.WARNING)
+        # Даже DEBUG не раскрывает httpx/httpcore verbose с bearer/signed URL.
+        logging.getLogger("httpcore").setLevel(logging.WARNING)
         yield ImageServices(
             repository=self.history(),
             inputs=self.inputs,
             artifacts=self.artifacts,
+            logger=self.logger,
             # Base-name приходит от intent операции (generate --name или сохранённый
             # output intent retry), а не от composition context (C4).
             prepare=lambda request, base_name: self.prepare_provider(
