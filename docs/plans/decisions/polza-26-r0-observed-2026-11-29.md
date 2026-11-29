@@ -5,9 +5,9 @@
 > `openai/gpt-image-2.6-sunburst` и `openai/gpt-image-2.6-flare`, как принятую
 > запись решения для последующей работы (binding-конфиги и production-код).
 > Запись обезличена: без секретов, без сырых base64, без личных изображений.
-> **Статус:** маршрут подтверждён живой пробой (3 оплаченных POST);
-> применение `input.quality` не доказано; live-прогон установленного CLI предстоит
-> — на него зарезервированы 2 POST.
+> **Статус:** маршрут подтверждён живой пробой (3 оплаченных POST) и live-smoke
+> source CLI (2 POST, раздел 7); применение `input.quality` не доказано;
+> installed-smoke (T2) — отдельная будущая задача.
 
 Область: документы [`05-provider-system.md`](../05-provider-system.md) и
 [`06-model-registry.md`](../06-model-registry.md), spike-артефакты
@@ -104,3 +104,34 @@ image output `3526.848 ₽/М` — сходится байт-в-байт с P01/
   `P03-reference.png` — синтетический, без личных изображений).
 - Независимый read-only ревью пробы: вердикт **PASS** от 29.11.2026; его notes
   (щель 41≠44, дрейф `created`, недоказанность quality) включены в раздел 3.
+
+## 7. Live CLI smoke (W1c, 2026-11-29)
+
+Оба зарезервированных POST потрачены живыми прогонами source CLI (installed-
+smoke T2 остаётся отдельной будущей задачей). Evidence:
+`aimedia-api-spike-r0/evidence/cli-smoke-P0{5,6}.json`, `job19{3,4}.json`.
+
+| Job | Case | Вход | Submit→completed | cost_rub | usage (int) |
+|---|---|---|---|---|---|
+| 193 | P05 Sunburst t2i | quality=low, background=opaque | ~13.3 с | 2.35299542 | 19/664/683 |
+| 194 | P06 Flare + 1 reference | quality=low | ~8.5 с | 3.44431976 | 66/962/1028 |
+
+- Production payload 2.6 — включая `input.max_images:1` и `input.background`
+  — принят без echo/warnings: это уровень приёма payload, применение
+  quality/background не доказано (сравнительного case нет).
+- P05 сходится с токенным тарифом байт-в-байт:
+  19×587.808 + 664×3526.848 ₽/М = 2.352995424 → 2.35299542.
+- Осторожность 1 подтверждена повторно: billed-разложение P06 —
+  22×587.808 + 41×940.4928 + 962×3526.848 ₽/М = 3.44431976, при этом
+  `input_tokens` 66 (image-прирост 44 против billed 41). Щель 41 ≠ 44
+  воспроизводится — расчёт cost из токенов остаётся запрещён.
+- Тонкий L1-срез виден вживую: `jobs show` отдаёт счётчики
+  input_tokens/output_tokens/total_tokens как int.
+- Артефакты byte-verified (интегратор, вне R0-evidence): Pillow-декодирование
+  OK; `outputs/193/result.png` 1426770 байт; `outputs/194/result.png`
+  2067343 байта.
+- Вопрос P04 (reference на Flare) закрыт живым прогоном job 194.
+
+Итоговый бюджет итерации: 5 из 20 POST (R0 3 + smoke 2), суммарный actual
+cost **13.95644290 RUB** (8.15912772 + 2.35299542 + 3.44431976), unknown-cost
+попыток 0, остаток 15 POST; USD-потолок не затронут.

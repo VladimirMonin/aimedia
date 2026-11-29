@@ -99,7 +99,15 @@ submit-значения) — логика на его неизменности �
 меняются: их payload остаётся байт-в-байт (критерий — существующие
 `tests/contracts/test_polza_*.py`). Регрессии среза —
 `tests/contracts/test_gpt26_bindings.py`. Mapping quality→стоимость не
-документируется (не доказано); live-прогон CLI — отдельный следующий шаг.
+документируется (не доказано). Live-прогоны source CLI выполнены 29.11.2026
+двумя зарезервированными POST (jobs 193/194, evidence
+`aimedia-api-spike-r0/evidence/cli-smoke-P0{5,6}.json`): production payload —
+включая `input.max_images:1` и `input.background` — принят без echo/warnings;
+это уровень приёма payload, применение quality/background не доказано.
+`usage.cost_rub` 2.35299542 / 3.44431976 RUB, счётчики usage видны в
+`jobs show` как int (тонкий L1-срез вживую), артефакты byte-verified. Щель
+billed 41 ≠ counted 44 image-токенов воспроизведена на P06 — расчёт cost из
+токенов остаётся запрещён.
 
 ## Фиксированный финансовый фильтр Media
 
