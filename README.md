@@ -114,7 +114,9 @@ uv run --locked --no-env-file aimedia jobs sync 1 --json
 Добавлены отдельные модели `gpt-image-2-5-sunburst` и `gpt-image-2-5-flare`.
 Короткие имена — `sunburst` и `flare`; `flair` также принимается как alias Flare.
 Они входят в обновлённую поставку `v0.1.0`, не являются переименованием GPT-5.4 Image 2.
-Сведения подтверждены public Polza catalog/model pages 2026-10-04, **не live**.
+Сведения подтверждены public Polza catalog/model pages 2026-10-04. Живьём
+проверен Sunburst 2.5: text-to-image и 1–6 референсов (Jobs 18.10–27.11.2026);
+у Flare 2.5 живых генераций не было — остаётся документированным.
 MIE: 1K/2K/4K, до 16 референсов, prompt≤20000; один результат. Ограничения:
 auto только1K, квадрат не4K; quality/seed не поддерживаются выбранным MIE.
 
@@ -133,7 +135,8 @@ aimedia image generate --model sunburst --prompt "A watercolor laboratory robot"
 ```
 
 Для Flare замените `sunburst` на `flare`. После обновления по прежнему тегу
-проверьте `aimedia models list`: в каталоге пять моделей. Баннер `0.1.0` сам по
+проверьте `aimedia models list`: в каталоге семь записей — пять моделей
+семейства до 2.6 и две GPT Image 2.6. Баннер `0.1.0` сам по
 себе не отличает старую сборку от новой.
 
 Retry (`jobs retry 1`) — новая платная попытка и новый Job.
