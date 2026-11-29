@@ -71,6 +71,7 @@ from aimedia.domain.refs import (
     ProviderRef,
     RemoteJobRef,
     RemoteOperation,
+    ResolvedBinding,
 )
 from aimedia.domain.requests import (
     AnyJobRequest,
@@ -140,6 +141,7 @@ __all__ = [
     "RemoteArtifact",
     "RemoteJobRef",
     "RemoteOperation",
+    "ResolvedBinding",
     "Sha256Hex",
     "SubmissionResult",
     "TooManyReferenceImagesError",

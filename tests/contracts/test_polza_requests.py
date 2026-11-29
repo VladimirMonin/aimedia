@@ -84,19 +84,29 @@ def _effective(
     parameters: dict[str, ParameterSpec] | None = None,
     capabilities: dict[str, bool | CapabilityNode] | None = None,
     inputs: dict[str, InputLimit] | None = None,
+    api_family: str | None = "polza-media-v1",
 ):
-    """Синтетическая effective definition для provider `polza`."""
+    """Синтетическая effective definition для provider `polza`.
+
+    Семья маршрута по умолчанию — реализованная `polza-media-v1`: submit-путь
+    требует исполняемого adapter (guard `build_media_request`).
+    """
     record = ModelRecord(
         schema_version=1,
         model_id=MODEL_ID,
         name="Synthetic image",
         family="image",
-        status=ModelStatus.ACTIVE,
-        capabilities=capabilities or {},
-        inputs=inputs or {},
-        outputs={},
-        parameters=parameters or {},
-        providers={PROVIDER_ID: ProviderBinding(remote_model_id=SYNTHETIC_REMOTE_ID)},
+        providers={
+            PROVIDER_ID: ProviderBinding(
+                remote_model_id=SYNTHETIC_REMOTE_ID,
+                api_family=api_family,
+                status=ModelStatus.ACTIVE,
+                capabilities=capabilities or {},
+                inputs=inputs or {},
+                outputs={},
+                parameters=parameters or {},
+            )
+        },
     )
     return ModelResolver([record]).resolve(MODEL_ID, PROVIDER_ID)
 
@@ -231,6 +241,27 @@ def test_local_final_format_never_reaches_provider_payload() -> None:
     assert "final_format" not in payload["input"]
 
 
+@pytest.mark.parametrize(
+    "api_family",
+    [None, "openrouter-images-v1"],
+    ids=["legacy-null", "family-without-adapter"],
+)
+def test_route_without_executable_adapter_refuses_before_http(api_family: str | None) -> None:
+    """Guard submit-пути (M1 review P2-1/P2-3): null и семья без adapter не уходят в submit.
+
+    Значение `openrouter-images-v1` валидируется типом `ApiFamily` (закрытый набор
+    контракта M1 заморожен до M2), но adapter для него не реализован;
+    `api_family: null` остаётся читаемым legacy-состоянием compat. Оба случая
+    получают типизированный отказ ДО HTTP вместо generic mapping submit.
+    """
+    effective = _effective(api_family=api_family)
+    assert effective.api_family == api_family  # тип принимает оба значения
+    validated = validate_model_request(effective, _request())
+    with pytest.raises(UnsupportedCapabilityError) as excinfo:
+        build_media_request(validated, [], max_body_bytes=HUGE_BODY_BYTES)
+    assert excinfo.value.details == {"parameter": "api_family"}
+
+
 def test_optional_fields_are_omitted_when_absent() -> None:
     """None-параметры и непринятый default `max_images=1` не попадают в тело."""
     effective = _effective()
@@ -287,8 +318,9 @@ def test_capability_alone_does_not_authorize_max_images() -> None:
     }
 
 
-@pytest.mark.parametrize("count", range(1, 7))
-def test_declared_max_images_accepts_entire_schema_range(count: int) -> None:
+@pytest.mark.parametrize("count", range(1, 8))
+def test_declared_max_images_sends_requested_count(count: int) -> None:
+    """Объявленное поле отправляет запрошенное число; generic cap не выдумывается."""
     effective = _effective(parameters={"max_images": ParameterSpec(type=ParameterType.INTEGER)})
     validated = validate_model_request(effective, _request(max_images=count))
     assert (
@@ -310,22 +342,25 @@ def test_declared_max_images_sent_with_capability() -> None:
 
 
 @pytest.mark.parametrize("declared", [False, True], ids=["absent", "without-model-max"])
-def test_polza_schema_max_images_cap_even_without_model_max(declared: bool) -> None:
-    """ImageInputDto допускает до шести независимо от границы модели."""
+def test_generic_schema_cap_is_not_invented_for_max_images(declared: bool) -> None:
+    """Generic «max_images ≤ 6» не является границей схемы: cap берётся из модели.
+
+    Объявленное поле без model max принимает запрошенное число; без объявления
+    больше одного результата отклоняется как неподдержанная возможность.
+    """
     parameters = (
         {"max_images": ParameterSpec(type=ParameterType.INTEGER, min=1)} if declared else {}
     )
     effective = _effective(parameters=parameters)
     seven = validate_model_request(effective, _request(max_images=7))
-    with pytest.raises(InvalidParameterValueError) as excinfo:
-        build_media_request(seven, [], max_body_bytes=HUGE_BODY_BYTES)
-    assert excinfo.value.details == {"parameter": "max_images", "max": 6}
-
     if declared:
-        six = validate_model_request(effective, _request(max_images=6))
         assert (
-            build_media_request(six, [], max_body_bytes=HUGE_BODY_BYTES)["input"]["max_images"] == 6
+            build_media_request(seven, [], max_body_bytes=HUGE_BODY_BYTES)["input"]["max_images"]
+            == 7
         )
+    else:
+        with pytest.raises(UnsupportedCapabilityError):
+            build_media_request(seven, [], max_body_bytes=HUGE_BODY_BYTES)
 
 
 def test_reference_images_keep_order_and_use_actual_mime() -> None:
@@ -655,12 +690,15 @@ def test_required_stable_parameter_materializes_documented_default(
     [
         ("aspect_ratio", "1:2"),
         ("resolution", "8K"),
-        ("quality", "ultra"),
         ("output_format", "tiff"),
     ],
 )
 def test_explicit_stable_value_outside_image_input_dto_is_rejected(name: str, value: str) -> None:
-    """Даже разрешённое synthetic effective значение ограничено глобальной схемой."""
+    """Разрешённое synthetic effective значение ограничено схемой ImageInputDto.
+
+    `quality` сюда не входит: Media DTO задаёт её строкой, допустимый набор
+    берётся из effective `ParameterSpec` (отдельный тест ниже).
+    """
     effective = _effective(parameters={name: ParameterSpec(type=ParameterType.STRING)})
     validated = validate_model_request(effective, _request(**{name: value}))
     with pytest.raises(InvalidParameterValueError) as excinfo:
@@ -674,7 +712,6 @@ def test_explicit_stable_value_outside_image_input_dto_is_rejected(name: str, va
     [
         ("aspect_ratio", "1:2"),
         ("resolution", "8K"),
-        ("quality", "ultra"),
         ("output_format", "tiff"),
     ],
 )
@@ -752,19 +789,36 @@ def test_required_provider_option_with_unsupported_schema_default_fails() -> Non
     assert "16" not in str(excinfo.value)
 
 
-def test_required_stable_parameter_with_unsupported_schema_default_fails() -> None:
-    effective = _effective(
+def test_quality_follows_model_parameter_spec_not_global_schema() -> None:
+    """Media DTO задаёт quality строкой: набор берётся из effective `ParameterSpec`.
+
+    Второй глобальный enum `basic/medium/high` убран (M1): строковое значение без
+    model enum не ограничивается выдуманным набором, а enum модели обязателен.
+    """
+    free = _effective(
         parameters={
-            "quality": ParameterSpec(
-                type=ParameterType.STRING, required=True, default="secret-custom"
-            )
+            "quality": ParameterSpec(type=ParameterType.STRING, required=True, default="custom")
         }
     )
-    validated = validate_model_request(effective, _request())
+    validated = validate_model_request(free, _request())
+    assert (
+        build_media_request(validated, [], max_body_bytes=HUGE_BODY_BYTES)["input"]["quality"]
+        == "custom"
+    )
+
+    enum_model = _effective(
+        parameters={"quality": ParameterSpec(type=ParameterType.ENUM, values=("basic",))}
+    )
+    enum_validated = validate_model_request(enum_model, _request(quality="basic"))
+    mutated = enum_validated.request.model_copy(update={"quality": "ultra"})
     with pytest.raises(InvalidParameterValueError) as excinfo:
-        build_media_request(validated, [], max_body_bytes=HUGE_BODY_BYTES)
-    assert excinfo.value.details == {"parameter": "quality", "required": True}
-    assert "secret-custom" not in str(excinfo.value)
+        build_media_request(
+            enum_validated.__class__(request=mutated, effective=enum_model),
+            [],
+            max_body_bytes=HUGE_BODY_BYTES,
+        )
+    assert excinfo.value.details == {"parameter": "quality"}
+    assert "ultra" not in str(excinfo.value)
 
 
 def test_required_stable_parameter_with_unmappable_default_fails_before_http() -> None:

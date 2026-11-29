@@ -80,6 +80,7 @@ def submit(effective, req, calls, cap=4096):
 )
 def test_builtin_exact_selected_mie_body_and_one_serialized_post(model, remote, ceiling, count):
     effective = definition(model)
+    assert effective.api_family == "polza-media-v1" and effective.upstream == "mie"
     req = request(model, max_images=count)
     expected_input = {"prompt": "synthetic robot"}
     if model.startswith("gpt-"):
@@ -183,8 +184,16 @@ def test_ceiling_uses_effective_exact_decimal_published_max(
     ],
 )
 def test_unknown_and_synthetic_mapping_unchanged_without_pricing(remote):
+    """Legacy-маршрут без закреплённого upstream сохраняет прежний generic mapping.
+
+    Произвольный/неподтверждённый Polza ID не получает fixed-MIE маршрут: снимок
+    без явного route (upstream=None) и без цены остаётся прежним generic-запросом.
+    """
     model = "qwen-image-2-1"
-    effective = definition(model).model_copy(update={"remote_model_id": remote, "pricing": None})
+    effective = definition(model).model_copy(
+        update={"remote_model_id": remote, "pricing": None, "upstream": None}
+    )
+    assert effective.upstream is None
     assert payload(effective, request(model)) == {
         "model": remote,
         "input": {"prompt": "synthetic robot"},

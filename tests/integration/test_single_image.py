@@ -39,6 +39,7 @@ from aimedia.domain import (
     RemoteArtifact,
     RemoteJobRef,
     RemoteOperation,
+    ResolvedBinding,
     SubmissionResult,
     UnknownModelError,
     Usage,
@@ -779,12 +780,17 @@ def test_real_polza_gateway_composed_after_created_uses_managed_transport(tmp_pa
         model_id="synthetic-image",
         name="Synthetic",
         family="image",
-        status="active",
-        capabilities={"reference_images": CapabilityNode(supported=True, max=4)},
-        inputs={"images": InputLimit(supported=True, max=4, formats=("png",))},
-        outputs={},
-        parameters={},
-        providers={"polza": ProviderBinding(remote_model_id="synthetic/image")},
+        providers={
+            "polza": ProviderBinding(
+                remote_model_id="synthetic/image",
+                api_family="polza-media-v1",
+                status="active",
+                capabilities={"reference_images": CapabilityNode(supported=True, max=4)},
+                inputs={"images": InputLimit(supported=True, max=4, formats=("png",))},
+                outputs={},
+                parameters={},
+            )
+        },
     )
 
     async def flow():
@@ -1271,3 +1277,51 @@ def test_usage_metrics_survive_download_failure_and_reopen(tmp_path):
         assert persisted.usage.raw["reasoning_tokens"] == 7
         assert persisted.cost == failed.cost
     assert CANARY.encode() not in (rig.root / "database.sqlite3").read_bytes()
+
+
+def test_resolved_binding_snapshot_is_confirmed_before_paid_post(tmp_path):
+    """Snapshot выбранного route сохраняется и подтверждается ДО оплаченного POST.
+
+    Шаг 8 карты M1: тот же core writer (`_save_confirmed`) фиксирует
+    `resolved_binding` (только идентификаторы маршрута) раньше первого submit.
+    """
+    rig, manager = make_rig(tmp_path, Provider(provider_id="polza"), refs=1)
+    observed = {}
+    original_submit = rig.provider.submit
+    original_prepare = rig.prepare
+    expected = ResolvedBinding(
+        provider_id="polza",
+        remote_model_id="synthetic/image",
+        api_family="polza-media-v1",
+        upstream="mie",
+    )
+
+    def prepare_with_route(request, base_name=None):
+        setup = original_prepare(request, base_name)
+        return ImageExecutionSetup(
+            binding=ProviderModelBinding(
+                provider_id=setup.binding.provider_id,
+                remote_model_id=setup.binding.remote_model_id,
+                api_family="polza-media-v1",
+                upstream="mie",
+            ),
+            gateway=setup.gateway,
+        )
+
+    async def submit_after_snapshot(request):
+        stored = rig.repo.list_recent()[0]
+        observed["resolved_binding"] = stored.resolved_binding
+        observed["remote_model_id"] = stored.remote_model_id
+        observed["submit_count_before"] = rig.provider.submit_count
+        return await original_submit(request)
+
+    rig.setup = prepare_with_route
+    rig.provider.submit = submit_after_snapshot
+    try:
+        completed = asyncio.run(rig.run())
+    finally:
+        manager.close()
+    assert observed["submit_count_before"] == 0
+    assert observed["resolved_binding"] == expected
+    assert observed["remote_model_id"] == "synthetic/image"
+    assert completed.resolved_binding == expected

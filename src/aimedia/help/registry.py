@@ -53,7 +53,7 @@ class HelpRegistry:
             if directive == "models":
                 return "\n".join(
                     f"- `{record.model_id}` — {record.name} "
-                    f"({record.status.value}; live unverified)"
+                    f"({record.providers[self.provider].status.value}; live unverified)"
                     for record in self.records
                     if self.provider in record.providers
                 )

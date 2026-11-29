@@ -30,6 +30,12 @@ description: "Читай при изменении src/aimedia/domain, provider/
 имя удалённого задания — `remote_job_id`; тип операции (`RemoteOperation.MEDIA`) и
 `remote_job_id` хранятся вместе, endpoint по строке ID не угадывается (D10).
 
+`ProviderModelBinding` несёт optional `api_family`/`upstream` выбранного route;
+`Job.resolved_binding` (M1) — неизменяемый snapshot route из ровно четырёх
+идентификаторов (`provider_id`, `remote_model_id`, `api_family`, `upstream`):
+никаких credentials, base URL, raw wire JSON и capabilities dump; снимок
+фиксируется и подтверждённо сохраняется до оплаченного POST.
+
 Занятость Job другим локальным execution owner — типизированная доменная
 `JobOwnedError` (`JOB_OWNED`, `retryable=True`), а не ошибка БД: application
 обходится без импорта `aimedia.storage`, а существующее имя

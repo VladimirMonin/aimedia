@@ -18,7 +18,7 @@ from aimedia.domain.base import DomainModel, UtcDatetime
 from aimedia.domain.costs import Cost, Usage
 from aimedia.domain.errors import JobError
 from aimedia.domain.inputs import CompiledPrompt, InputRef, PromptSource
-from aimedia.domain.refs import ModelRef, ProviderRef, RemoteJobRef
+from aimedia.domain.refs import ModelRef, ProviderRef, RemoteJobRef, ResolvedBinding
 from aimedia.domain.requests import AnyJobRequest, JobKind
 from aimedia.domain.state import JobStatus, is_terminal
 
@@ -77,6 +77,10 @@ class Job(DomainModel):
     # Фактический ID у provider фиксируется в истории отдельно от логического:
     # provider может сменить модель под тем же alias (решение baseline D06).
     remote_model_id: str | None = None
+
+    # Snapshot выбранного route (M1): только идентификаторы маршрута, без
+    # credentials/base URL/raw wire JSON; фиксируется до оплаченного POST.
+    resolved_binding: ResolvedBinding | None = None
 
     request: AnyJobRequest
 

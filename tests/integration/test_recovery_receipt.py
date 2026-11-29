@@ -436,3 +436,29 @@ def test_receipt_from_saved_stdout_rejects_unsupported_documents():
         receipt_from_saved_stdout(
             json.dumps({"ok": False, "error": {"code": "DATABASE_ERROR", "details": {}}})
         )
+
+
+def test_request_fingerprint_ignores_storage_snapshot_envelope(tmp_path):
+    """Совместимость C1: flat request и конверт M1 дают один hash после чтения.
+
+    Fingerprint считается из публичного `Job.request`, а не из SQLite
+    `request_json`: envelope и отсутствие нового optional-поля не меняют hash.
+    """
+    root, repo, manager = open_rig(tmp_path)
+    try:
+        created = create_created_job(repo, request=make_request("fingerprint robot"))
+        envelope_hash = request_fingerprint(repo.get(created.id).request)
+        flat = json.dumps(
+            repo.get(created.id).request.model_dump(mode="json"),
+            ensure_ascii=False,
+            separators=(",", ":"),
+            sort_keys=True,
+        )
+        manager.database.execute_sql(
+            'UPDATE "jobs" SET "request_json" = ? WHERE "id" = ?', (flat, created.id)
+        )
+        flat_job = repo.get(created.id)
+        assert flat_job.resolved_binding is None
+        assert request_fingerprint(flat_job.request) == envelope_hash
+    finally:
+        manager.close()

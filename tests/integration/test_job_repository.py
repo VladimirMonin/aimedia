@@ -17,6 +17,7 @@
 
 from __future__ import annotations
 
+import json
 from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
@@ -169,18 +170,20 @@ def _managed_inputs(job_id: int = 1) -> list[InputRef]:
     ]
 
 
-def _managed_job(job_id: int = 1) -> Job:
+def _managed_job(job_id: int = 1, **overrides: object) -> Job:
     """Job с reference images, у первого из которых есть managed-копия."""
-    return Job(
-        kind=JobKind.IMAGE_GENERATE,
-        status=JobStatus.CREATED,
-        provider=PROVIDER,
-        model=MODEL,
-        request=_request(),
-        inputs=_managed_inputs(job_id),
-        prompt_sources=_prompt_sources(),
-        created_at=CREATED_AT,
-    )
+    payload: dict[str, object] = {
+        "kind": JobKind.IMAGE_GENERATE,
+        "status": JobStatus.CREATED,
+        "provider": PROVIDER,
+        "model": MODEL,
+        "request": _request(),
+        "inputs": _managed_inputs(job_id),
+        "prompt_sources": _prompt_sources(),
+        "created_at": CREATED_AT,
+    }
+    payload.update(overrides)
+    return Job(**payload)  # type: ignore[arg-type]
 
 
 def _input_id(manager: DatabaseManager, *, job_id: int, position: int) -> int:
@@ -834,3 +837,62 @@ def test_repositories_require_manager_not_raw_database(tmp_path: Path) -> None:
             PeeweeJobRepository(manager.database)  # type: ignore[arg-type]
         with pytest.raises(TypeError):
             PeeweeCostReportRepository(manager.database)  # type: ignore[arg-type]
+
+
+def test_request_envelope_round_trip_keeps_resolved_binding(tmp_path: Path) -> None:
+    """Snapshot v2 живёт в существующем request_json: request DTO и resolved_binding.
+
+    Публичный `Job.request` остаётся прежним request DTO; снимок выбранного route
+    (`ResolvedBinding`) сохраняется тем же конвертом без новой SQL-колонки.
+    """
+    from aimedia.domain.refs import ResolvedBinding
+
+    binding = ResolvedBinding(
+        provider_id="polza",
+        remote_model_id="synthetic/history",
+        api_family="polza-media-v1",
+        upstream="mie",
+    )
+    with open_database(_database_path(tmp_path)) as manager:
+        repository = PeeweeJobRepository(manager)
+        saved = repository.save(_managed_job(resolved_binding=binding))
+        assert saved.id is not None
+        envelope = json.loads(
+            manager.database.execute_sql(
+                'SELECT "request_json" FROM "jobs" WHERE "id" = ?', (saved.id,)
+            ).fetchone()[0]
+        )
+        assert envelope["snapshot_version"] == 2
+        assert set(envelope) == {"snapshot_version", "request", "resolved_binding"}
+        read_back = repository.get(saved.id)
+        assert read_back is not None
+        assert read_back.request == _request()
+        assert read_back.resolved_binding == binding
+
+
+def test_flat_history_request_reads_with_none_snapshot_fields(tmp_path: Path) -> None:
+    """Исторический flat request читается без перезаписи; новые поля — `None`."""
+    with open_database(_database_path(tmp_path)) as manager:
+        repository = PeeweeJobRepository(manager)
+        saved = repository.save(_managed_job())
+        assert saved.id is not None
+        flat = json.dumps(
+            saved.request.model_dump(mode="json"),
+            ensure_ascii=False,
+            separators=(",", ":"),
+            sort_keys=True,
+        )
+        manager.database.execute_sql(
+            'UPDATE "jobs" SET "request_json" = ? WHERE "id" = ?', (flat, saved.id)
+        )
+        read_back = repository.get(saved.id)
+        assert read_back is not None
+        assert read_back.request == _request()
+        assert read_back.resolved_binding is None
+        # Повторное чтение не переписывает старую строку новой версией.
+        assert (
+            manager.database.execute_sql(
+                'SELECT "request_json" FROM "jobs" WHERE "id" = ?', (saved.id,)
+            ).fetchone()[0]
+            == flat
+        )

@@ -148,3 +148,19 @@ def test_multiple_reference_boundary_and_encoded_bytes(tmp_path, model, count):
         header, data = image["data"].split(",", 1)
         assert header == f"data:{snapshot.ref.mime_type};base64"
         assert base64.b64decode(data) == snapshot.content
+
+
+@pytest.mark.parametrize(
+    "model,alias", [("gpt-image-2-5-sunburst", "sunburst"), ("gpt-image-2-5-flare", "flair")]
+)
+def test_aliases_keep_wire_id_on_25_with_explicit_mie_route(model, alias):
+    """`sunburst`/`flare`/`flair` продолжают указывать на 2.5 с прежним MIE payload."""
+    calls, error = submit(alias, resolution="1K", aspect_ratio="auto")
+    assert error is None and len(calls) == 1
+    assert calls[0]["model"] == "openai/" + model.replace("2-5", "2.5")
+    assert calls[0]["provider"] == {
+        "only": ["mie"],
+        "allow_fallbacks": False,
+        "max_price": {"image": 11},
+    }
+    assert calls[0]["async"] is True

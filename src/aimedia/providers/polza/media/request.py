@@ -17,15 +17,21 @@ effective definition модели; произвольная передача `pr
 - локальный `final_format` никогда не попадает в provider payload;
 - `max_images` всегда уходит, когда модель объявляет точное поле (включая
   доменное значение `1`, независимо от model default); без поля `1` опускается,
-  а значения больше `1` отклоняются; граница generic схемы Polza — не более 6.
-  Exact GPT-5.4 Image 2 и GPT Image 2.5 с fixed MIE routing используют Media
-  input.max_images=1 по CN-05 (references — отдельные входы);
+  а значения больше `1` без объявленной поддержки отклоняются. Generic
+  «max_images ≤ 6» не является границей схемы (M1): cap берётся из effective
+  `ParameterSpec` модели. Exact GPT-5.4 Image 2 и GPT Image 2.5 с fixed MIE
+  routing используют Media input.max_images=1 по CN-05 (references — отдельные
+  входы);
 - обязательные устойчивые поля и поддерживаемые provider options с документированным
   default передаются явно, без default — отклоняются до HTTP;
-- exact fixed-MIE bindings получают top-level boolean async=true до final cap;
-  exact GPT Image 2.6 bindings (upstream `openai`, не MIE) получают
+- выбор upstream идёт по explicit binding route (M1), а не по растущим спискам
+  remote IDs: fixed-MIE route (`upstream=mie`) получает top-level
+  provider={only:[mie],allow_fallbacks:false,max_price} и boolean async=true до
+  final cap; route `upstream=openai` (GPT Image 2.6) получает
   provider={only:[openai],allow_fallbacks:false} без max_price и тот же async;
-  generic mapping и caller provider_options не управляют этими правилами;
+  legacy route без закреплённого upstream остаётся прежним generic mapping без
+  provider DTO и async; generic mapping и caller provider_options не управляют
+  этими правилами;
 - размер тела ограничен **явным локальным** safety-cap: это защита проекта, а не
   документированный лимит Polza или конкретной модели.
 
@@ -56,29 +62,22 @@ from aimedia.domain.errors import (
 )
 from aimedia.domain.inputs import InputKind, InputRef
 from aimedia.domain.requests import ImageGenerationRequest
-from aimedia.registry.models import EffectiveModelDefinition, ParameterSpec, ParameterType
+from aimedia.registry.models import (
+    ApiFamily,
+    EffectiveModelDefinition,
+    ParameterSpec,
+    ParameterType,
+    Upstream,
+)
 from aimedia.registry.validator import ValidatedModelRequest
 
 _REFERENCE_PARAMETER = "--image"
 _MAX_IMAGES_PARAMETER = "max_images"
-# ImageInputDto constrains this field independently of model-specific limits.
-_MAX_SCHEMA_IMAGES = 6
-# Canonical Media model identity; MIE is selected only by the fixed ProviderDto.
-_GPT_MIE_MODEL = "openai/gpt-5.4-image-2"
-_GPT_MIE_MODELS = frozenset(
-    {_GPT_MIE_MODEL, "openai/gpt-image-2.5-sunburst", "openai/gpt-image-2.5-flare"}
-)
-# GPT Image 2.6 Sunburst/Flare: exact upstream pin `openai` (не MIE), подтверждено
-# живой R0-пробой Media v1 29.11.2026 (aimedia-api-spike-r0). Тариф — токенный RUB,
-# поэтому фиксированный MIE price filter к этим маршрутам не применяется; actual
-# cost приходит только из `usage.cost_rub` ответа.
-_GPT26_OPENAI_MODELS = frozenset({"openai/gpt-image-2.6-sunburst", "openai/gpt-image-2.6-flare"})
-# Exact upstream pin DTO для 2.6-маршрутов; копия на каждый request, не mutable share.
+# Route v2 (M1): выбор upstream идёт по explicit binding route, а не по растущим
+# спискам remote IDs. Fixed-MIE route (`upstream=mie`) строит ProviderDto с
+# published price filter; route `openai` (GPT Image 2.6) — точечный pin без цены.
+# Exact upstream pin DTO для route `openai`; копия на каждый request, не mutable share.
 _OPENAI_ONLY_ROUTE: dict[str, object] = {"only": ["openai"], "allow_fallbacks": False}
-# MediaRequestDto.provider selects upstreams without inventing model qualifiers.
-_MIE_PRICED_MODELS = frozenset(
-    {"qwen/image-2.1", "google/gemini-3.1-flash-image-preview", *_GPT_MIE_MODELS}
-)
 _SAFE_REMOTE_MODEL_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_./-]{0,127}\Z")
 _STABLE_SCHEMA_ENUMS = {
     "aspect_ratio": (
@@ -105,7 +104,6 @@ _STABLE_SCHEMA_ENUMS = {
         "auto",
     ),
     "resolution": ("0.5K", "1K", "2K", "4K"),
-    "quality": ("basic", "medium", "high"),
     "output_format": ("png", "jpeg", "webp"),
 }
 _STABLE_FIELDS = (
@@ -120,8 +118,9 @@ _STABLE_FIELDS = (
 # archived ImageInputDto: GPT Image 2.6 каталог (public GET 2026-11-29) объявляет
 # quality auto/low/medium/high/xhigh/max, background auto/transparent/opaque и
 # 15 aspect ratios, включая значения вне archived-снапшота схемы. Значение
-# проверяется против enum модели; без заявленного enum действует прежняя
-# граница глобальной схемы (background без enum модели не представим вообще).
+# проверяется против enum модели; `quality` без enum модели — строка Media DTO
+# без выдуманного глобального набора (M1), `background` без enum модели не
+# представим вовсе.
 _MODEL_DECLARED_ENUM_FIELDS = frozenset({"aspect_ratio", "quality", "background"})
 # Только неустойчивые скалярные поля ImageInputDto (`docs/Post Media.txt`).
 # URL, вложенные файлы и устойчивые поля разрешаются только через отдельный mapping.
@@ -165,11 +164,20 @@ def build_media_request(
     размера или hash входов; превышение локального safety-cap),
     :class:`UnsupportedInputFormatError` (байты не распознаны как поддерживаемое
     изображение или фактический MIME не совпал с объявленным),
-    :class:`UnsupportedCapabilityError` (запрошено несколько изображений, но
+    :class:`UnsupportedCapabilityError` (route без исполняемого adapter семьи,
+    включая `api_family: null`; запрошено несколько изображений, но
     модель их не объявляет). `ValueError` — некорректный `max_body_bytes`.
     """
     if isinstance(max_body_bytes, bool) or max_body_bytes <= 0:
         raise ValueError("max_body_bytes должен быть положительным локальным safety-лимитом")
+    if validated.effective.api_family is not ApiFamily.POLZA_MEDIA_V1:
+        # Guard submit-пути (M1): `api_family: null` (читаемые legacy metadata без
+        # исполняемого adapter) и семья без adapter не получают generic mapping
+        # submit — отказ типизированный и всегда ДО HTTP.
+        raise UnsupportedCapabilityError(
+            "Route модели не имеет исполняемого Polza Media adapter; submit не разрешается.",
+            details={"parameter": "api_family"},
+        )
 
     request = validated.request
     effective = validated.effective
@@ -192,13 +200,13 @@ def build_media_request(
         "model": effective.remote_model_id,
         "input": input_payload,
     }
-    if effective.remote_model_id in _GPT26_OPENAI_MODELS:
+    if effective.upstream is Upstream.MIE:
+        payload["provider"] = _build_mie_price_filter(effective)
+        payload["async"] = True
+    elif effective.upstream is Upstream.OPENAI:
         # Fixed documented 2.6 route (R0 spike 2026-11-29): upstream pin `openai`,
         # no fallbacks, async submit; token RUB tariff has no per-image max_price.
         payload["provider"] = dict(_OPENAI_ONLY_ROUTE)
-        payload["async"] = True
-    elif effective.remote_model_id in _MIE_PRICED_MODELS:
-        payload["provider"] = _build_mie_price_filter(effective)
         payload["async"] = True
     _enforce_exact_body_size(payload, max_body_bytes=max_body_bytes)
     if not _SAFE_REMOTE_MODEL_ID.fullmatch(effective.remote_model_id):
@@ -326,9 +334,10 @@ def _validate_required_parameters(
         "prompt",
         "images",
         _MAX_IMAGES_PARAMETER,
-        *(_STABLE_SCHEMA_ENUMS),
+        "quality",
         "background",
         "seed",
+        *(_STABLE_SCHEMA_ENUMS),
         *_OPTION_TYPES,
     }
     for name, spec in effective.parameters.items():
@@ -347,12 +356,13 @@ def _validate_required_parameters(
 
 
 def _valid_declared_value(name: str, value: object, spec: ParameterSpec | None) -> bool:
-    """Проверить устойчивое поле против модели или глобальной схемы ImageInputDto.
+    """Проверить устойчивое поле против модели или схемы ImageInputDto.
 
     `aspect_ratio`/`quality`/`background` у модели с заявленным enum берут
     допустимый набор из `ParameterSpec` (GPT Image 2.6 каталог), а не из
-    archived-снапшота ImageInputDto. Без заявленного enum действует прежняя
-    граница глобальной схемы; `background` без enum модели не представим вовсе.
+    archived-снапшота ImageInputDto. `quality` без enum модели — строка Media DTO
+    без выдуманного глобального набора (M1); `background` без enum модели не
+    представим вовсе.
     """
     if name in _MODEL_DECLARED_ENUM_FIELDS and spec is not None:
         if spec.type is ParameterType.ENUM and spec.values is not None:
@@ -366,9 +376,16 @@ def _valid_declared_value(name: str, value: object, spec: ParameterSpec | None) 
 
 
 def _valid_stable_value(name: str, value: object) -> bool:
-    """Проверить глобальную схему ImageInputDto поверх model-specific validation."""
+    """Проверить схему ImageInputDto поверх model-specific validation.
+
+    `quality` проверяется только как строка: Media DTO объявляет её `string`,
+    допустимый набор берётся из effective `ParameterSpec` (второй глобальный
+    enum `basic/medium/high` удалён в M1).
+    """
     if name == "seed":
         return type(value) is int
+    if name == "quality":
+        return isinstance(value, str)
     return isinstance(value, str) and value in _STABLE_SCHEMA_ENUMS[name]
 
 
@@ -399,38 +416,21 @@ def _apply_declared_parameters(
                 details={"parameter": name, **({"required": True} if using_default else {})},
             )
         input_payload[provider_field] = value
-    if effective.remote_model_id in _GPT_MIE_MODELS:
-        if request.max_images != 1:
+    if _MAX_IMAGES_PARAMETER in effective.parameters:
+        if effective.upstream is Upstream.MIE and request.max_images != 1:
+            # CN-05: fixed-MIE route отправляет ровно один результат; продуктовый
+            # cap сохранён поверх model default (M1).
             raise InvalidParameterValueError(
                 "Новый GPT MIE запрос поддерживает один результат (CN-05).",
                 details={"parameter": _MAX_IMAGES_PARAMETER, "min": 1, "max": 1},
             )
         # Media ImageInputDto field; the prior model-guide n does not prove count.
         input_payload[_MAX_IMAGES_PARAMETER] = request.max_images
-    elif _include_max_images(request.max_images, effective):
-        input_payload[_MAX_IMAGES_PARAMETER] = request.max_images
-
-
-def _include_max_images(max_images: int, effective: EffectiveModelDefinition) -> bool:
-    """Передать запрошенное число при объявленном поле, не полагаясь на API default.
-
-    Только точное объявление поля `max_images` доказывает поддержку поля API.
-    Capability `multiple_outputs` описывает результат, но не синтаксис запроса.
-    Даже объявленная моделью граница не может расширить максимум ImageInputDto.
-    """
-    if max_images > _MAX_SCHEMA_IMAGES:
-        raise InvalidParameterValueError(
-            "max_images превышает границу схемы Polza ImageInputDto.",
-            details={"parameter": _MAX_IMAGES_PARAMETER, "max": _MAX_SCHEMA_IMAGES},
+    elif request.max_images != 1:
+        raise UnsupportedCapabilityError(
+            "Модель не объявляет поддержки нескольких изображений; max_images > 1 не отправляется.",
+            details={"parameter": _MAX_IMAGES_PARAMETER, "value": request.max_images},
         )
-    if _MAX_IMAGES_PARAMETER in effective.parameters:
-        return True
-    if max_images == 1:
-        return False
-    raise UnsupportedCapabilityError(
-        "Модель не объявляет поддержку нескольких изображений; max_images > 1 не отправляется.",
-        details={"parameter": _MAX_IMAGES_PARAMETER, "value": max_images},
-    )
 
 
 def _apply_provider_options(

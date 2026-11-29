@@ -91,6 +91,7 @@ providers:
       resolution:
         values:
           - 1K
+        default: 1K
 
 verification:
   checked_at: 2026-09-28
@@ -110,39 +111,38 @@ def _write(path: Path, text: str) -> Path:
 
 
 def test_full_record_parses_into_typed_dto() -> None:
-    """Полный документ разбирается в DTO с ожидаемыми значениями и типами."""
+    """Полный документ v1 нормализуется в DTO с ожидаемыми значениями и типами."""
     record = parse_model_record(IMAGE_MODEL_YAML)
 
     assert record.schema_version == 1
     assert record.model_id == "synthetic-image-one"
     assert record.name == "Synthetic Image One"
     assert record.family is Family.IMAGE
-    assert record.status is ModelStatus.ACTIVE
     assert record.aliases == ("synthetic-one", "syn-image-1")
 
-    reference = record.capabilities["image_to_image"]
+    binding = record.providers["polza"]
+    assert binding.status is ModelStatus.ACTIVE
+    reference = binding.capabilities["image_to_image"]
     assert not isinstance(reference, bool)
     assert reference.supported is True
     assert reference.max == 4
-    assert record.capabilities["text_to_image"] is True
+    assert binding.capabilities["text_to_image"] is True
 
-    assert record.inputs["images"].formats == ("png", "jpeg", "webp")
-    assert record.inputs["prompt"].max_chars == 20000
-    assert record.outputs["images"].min == 1
+    assert binding.inputs["images"].formats == ("png", "jpeg", "webp")
+    assert binding.inputs["prompt"].max_chars == 20000
+    assert binding.outputs["images"].min == 1
 
-    resolution = record.parameters["resolution"]
-    assert resolution.type is ParameterType.ENUM
-    assert resolution.values == ("1K", "2K")
-    assert resolution.default == "2K"
-
-    binding = record.providers["polza"]
     assert binding.remote_model_id == "synthetic/remote-model-alpha"
-    assert binding.parameter_overrides["resolution"].values == ("1K",)
+    # Прежний override сужает effective набор внутри binding (compat, шаг 3 M1).
+    resolution = binding.parameters["resolution"]
+    assert resolution.type is ParameterType.ENUM
+    assert resolution.values == ("1K",)
+    assert resolution.default == "1K"
 
-    assert record.verification is not None
-    assert record.verification.checked_at == date(2026, 9, 28)
-    assert record.verification.source == "provider_docs"
-    assert record.verified_at == date(2026, 9, 28)
+    assert binding.verification is not None
+    assert binding.verification.checked_at == date(2026, 9, 28)
+    assert binding.verification.source == "provider_docs"
+    assert binding.verified_at == date(2026, 9, 28)
     assert record.docs is not None
     assert record.docs.overview == "models/synthetic-image-one.md"
 
@@ -165,13 +165,18 @@ def test_unknown_limits_stay_none() -> None:
         "inputs:\n"
         "  images:\n"
         "    max: null\n"
+        "providers:\n"
+        "  polza:\n"
+        "    remote_model_id: synthetic/min\n"
     )
     record = parse_model_record(text)
-    images = record.inputs["images"]
+    binding = record.providers["polza"]
+    images = binding.inputs["images"]
     assert images.max is None
     assert images.min is None
-    assert record.verified_at is None
-    assert record.verification is None
+    assert binding.status is ModelStatus.EXPERIMENTAL
+    assert binding.verified_at is None
+    assert binding.verification is None
 
 
 def test_yaml_id_maps_to_model_id_field() -> None:
@@ -207,7 +212,68 @@ def test_unknown_schema_version_is_rejected() -> None:
     with pytest.raises(UnsupportedSchemaVersionError) as excinfo:
         parse_model_record(text)
     assert excinfo.value.version == 99
-    assert excinfo.value.details["supported"] == [1]
+    assert excinfo.value.details["supported"] == [1, 2]
+
+
+def test_schema_version_two_parses_full_binding() -> None:
+    """V2 принимается строго: полный binding с route, status и effective набором."""
+    text = (
+        "schema_version: 2\n"
+        "id: synthetic-v2\n"
+        "name: Synthetic V2\n"
+        "family: image\n"
+        "providers:\n"
+        "  polza:\n"
+        "    remote_model_id: synthetic/remote-v2\n"
+        "    api_family: polza-media-v1\n"
+        "    upstream: mie\n"
+        "    status: active\n"
+        "    billing_currency: RUB\n"
+        "    billing_unit: image\n"
+        "    parameters:\n"
+        "      resolution:\n"
+        "        type: enum\n"
+        "        values: [1K, 2K]\n"
+        "        default: 1K\n"
+        "    pricing:\n"
+        "      currency: RUB\n"
+        "      by_resolution:\n"
+        "        1K: '4'\n"
+    )
+    record = parse_model_record(text)
+    assert record.schema_version == 2
+    binding = record.providers["polza"]
+    assert binding.api_family == "polza-media-v1"
+    assert binding.upstream == "mie"
+    assert binding.status is ModelStatus.ACTIVE
+    assert binding.billing_currency == "RUB" and binding.billing_unit == "image"
+    assert binding.parameters["resolution"].values == ("1K", "2K")
+    assert binding.pricing is not None and binding.pricing.published_max == Decimal("4")
+
+
+def test_schema_version_two_is_strict_about_unknown_fields_and_route_values() -> None:
+    """V2 не становится permissive: лишнее поле и неизвестный route отклоняются."""
+    base = (
+        "schema_version: 2\n"
+        "id: synthetic-v2\n"
+        "name: Synthetic V2\n"
+        "family: image\n"
+        "providers:\n"
+        "  polza:\n"
+        "    remote_model_id: synthetic/remote-v2\n"
+        "    status: active\n"
+    )
+    with pytest.raises(InvalidModelRecordError):
+        parse_model_record(base + "    parameter_overrides:\n      x:\n        max: 1\n")
+    with pytest.raises(InvalidModelRecordError):
+        parse_model_record(base + "    api_family: polza-media-v9\n")
+    with pytest.raises(InvalidModelRecordError):
+        parse_model_record(base + "    upstream: custom-upstream\n")
+    with pytest.raises(InvalidModelRecordError):
+        parse_model_record(
+            "schema_version: 2\nid: synthetic-v2\nname: N\nfamily: image\n"
+            "providers:\n  polza:\n    remote_model_id: r\n"
+        )  # без route-specific status
 
 
 def test_non_integer_schema_version_is_rejected() -> None:
@@ -421,45 +487,50 @@ def test_builtin_catalog_is_active_with_documented_provenance_not_live_verified(
         "openai/gpt-image-2.6-flare",
     }
     for record in records:
-        assert record.status.value == "active"
-        assert record.verification is not None and record.verified_at is None
+        binding = record.providers["polza"]
+        assert binding.status.value == "active"
+        assert binding.verification is not None and binding.verified_at is None
         if not record.model_id.startswith("gpt-"):
-            assert "polza.ai/api/v1/models/catalog" in record.verification.source
-            assert "max_images" not in record.parameters
+            assert "polza.ai/api/v1/models/catalog" in binding.verification.source
+            assert "max_images" not in binding.parameters
+            assert binding.upstream == "mie"  # пять прежних MIE-маршрутов — явно
         elif record.model_id.startswith("gpt-image-2-6"):
             # Отдельный маршрут: upstream openai (не MIE), источники — каталог и
             # живая R0-проба; проверяется блоком ниже.
+            assert binding.upstream == "openai"
             continue
         else:
+            assert binding.upstream == "mie"
             if record.model_id == "gpt-5-4-image-2-mie":
-                assert "polza.ai/docs/gaidy/gpt-5-4-image-2.md" in record.verification.source
-                assert "polza.ai/models/openai/gpt-5.4-image-2.md" in record.verification.source
-                assert record.inputs["prompt"].max_chars == 5000
+                assert "polza.ai/docs/gaidy/gpt-5-4-image-2.md" in binding.verification.source
+                assert "polza.ai/models/openai/gpt-5.4-image-2.md" in binding.verification.source
+                assert binding.inputs["prompt"].max_chars == 5000
             else:
-                remote = record.providers["polza"].remote_model_id
-                assert f"polza.ai/models/{remote}.md" in record.verification.source
-                assert "polza.ai/api/v1/models/catalog" in record.verification.source
-                assert record.inputs["prompt"].max_chars == 20000
-            assert record.parameters["max_images"].max == 1
-            assert record.inputs["images"].max == 16
-            assert record.inputs["images"].formats == ("png", "jpeg", "webp")
-            assert record.pricing.by_resolution == {
+                remote = binding.remote_model_id
+                assert f"polza.ai/models/{remote}.md" in binding.verification.source
+                assert "polza.ai/api/v1/models/catalog" in binding.verification.source
+                assert binding.inputs["prompt"].max_chars == 20000
+            assert binding.parameters["max_images"].max == 1
+            assert binding.inputs["images"].max == 16
+            assert binding.inputs["images"].formats == ("png", "jpeg", "webp")
+            assert binding.pricing.by_resolution == {
                 "1K": Decimal("4"),
                 "2K": Decimal("7"),
                 "4K": Decimal("11"),
             }
-            assert record.pricing.unit_parameter is None
+            assert binding.pricing.unit_parameter is None
     gemini = next(record for record in records if record.model_id.startswith("gemini"))
-    assert gemini.inputs["images"].max == 8
+    assert gemini.providers["polza"].inputs["images"].max == 8
     for record in records:
         if not record.model_id.startswith("gpt-image-2-6"):
             continue
+        binding = record.providers["polza"]
         assert record.aliases == (
             "sunburst-2-6" if record.model_id.endswith("sunburst") else "flare-2-6",
         )
-        assert record.inputs["prompt"].max_chars is None  # каталог 2.6 лимит не объявляет
-        assert record.inputs["images"].max == 16
-        assert record.parameters["quality"].values == (
+        assert binding.inputs["prompt"].max_chars is None  # каталог 2.6 лимит не объявляет
+        assert binding.inputs["images"].max == 16
+        assert binding.parameters["quality"].values == (
             "auto",
             "low",
             "medium",
@@ -467,22 +538,22 @@ def test_builtin_catalog_is_active_with_documented_provenance_not_live_verified(
             "xhigh",
             "max",
         )
-        assert record.parameters["background"].values == ("auto", "transparent", "opaque")
-        assert record.parameters["background"].required is False
-        assert record.parameters["background"].default is None
-        assert len(record.parameters["aspect_ratio"].values) == 15
-        assert record.parameters["max_images"].max == 1
-        assert record.pricing is not None
-        assert record.pricing.by_resolution == {}
-        assert record.pricing.per_million == {
+        assert binding.parameters["background"].values == ("auto", "transparent", "opaque")
+        assert binding.parameters["background"].required is False
+        assert binding.parameters["background"].default is None
+        assert len(binding.parameters["aspect_ratio"].values) == 15
+        assert binding.parameters["max_images"].max == 1
+        assert binding.pricing is not None
+        assert binding.pricing.by_resolution == {}
+        assert binding.pricing.per_million == {
             "prompt_per_million": Decimal("587.808"),
             "completion_per_million": Decimal("3526.848"),
             "image_input_per_million": Decimal("940.4928"),
             "image_output_per_million": Decimal("3526.848"),
         }
-        assert record.verification is not None
-        assert record.verification.checked_at == date(2026, 11, 29)
-        assert "spike-r0" in record.verification.source
+        assert binding.verification is not None
+        assert binding.verification.checked_at == date(2026, 11, 29)
+        assert "spike-r0" in binding.verification.source
 
 
 def test_pricing_schema_strict_token_and_resolution_groups() -> None:

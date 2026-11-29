@@ -333,3 +333,46 @@ def test_sha256_annotation_normalizes_case() -> None:
         digest: Sha256Hex
 
     assert Holder(digest="AB" * 32).digest == "ab" * 32
+
+
+def test_resolved_binding_serializes_only_route_identifiers() -> None:
+    """`Job.resolved_binding` — только идентификаторы маршрута, без лишних полей."""
+    from aimedia.domain.refs import ResolvedBinding
+
+    binding = ResolvedBinding(
+        provider_id="polza",
+        remote_model_id="openai/gpt-5.4-image-2",
+        api_family="polza-media-v1",
+        upstream="mie",
+    )
+    assert json.loads(binding.model_dump_json()) == {
+        "provider_id": "polza",
+        "remote_model_id": "openai/gpt-5.4-image-2",
+        "api_family": "polza-media-v1",
+        "upstream": "mie",
+    }
+    assert ResolvedBinding.model_validate_json(binding.model_dump_json()) == binding
+    with pytest.raises(ValidationError):
+        ResolvedBinding(
+            provider_id="polza",
+            remote_model_id="synthetic/remote",
+            api_key="serialization_canary",  # type: ignore[call-arg]
+        )
+
+
+def test_job_round_trip_keeps_resolved_binding_and_request_dto() -> None:
+    """Round trip Job сохраняет снимок route, а `request` остаётся request DTO."""
+    from aimedia.domain.refs import ResolvedBinding
+
+    job = make_job(
+        resolved_binding=ResolvedBinding(
+            provider_id="polza",
+            remote_model_id="synthetic/remote",
+            api_family="polza-media-v1",
+            upstream="mie",
+        )
+    )
+    restored = Job.model_validate_json(job.model_dump_json())
+    assert restored == job
+    assert isinstance(restored.request, ImageGenerationRequest)
+    assert restored.resolved_binding == job.resolved_binding

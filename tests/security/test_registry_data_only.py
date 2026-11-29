@@ -116,3 +116,31 @@ def test_safe_scalar_tags_still_load() -> None:
     )
     record = parse_model_record(text)
     assert record.model_id == "synthetic-one"
+
+
+def test_python_object_apply_tag_is_rejected_in_schema_v2() -> None:
+    """Data-only режим одинаково строг для schema v2 (M1)."""
+    text = (
+        "schema_version: 2\nid: ok\nname: N\nfamily: image\n"
+        "evil: !!python/object/apply:os.system ['echo hi']\n"
+    )
+    with pytest.raises(UnsafeYamlTagError) as excinfo:
+        parse_model_record(text)
+    assert excinfo.value.code == "UNSAFE_YAML_TAG"
+
+
+@pytest.mark.parametrize("tag", ["!!omap", "!!set", "!!binary"])
+def test_non_scalar_core_tags_are_rejected_in_schema_v2(tag: str) -> None:
+    text = f"schema_version: 2\nid: ok\nname: N\nfamily: image\nvalue: {tag} [a, b]\n"
+    with pytest.raises(UnsafeYamlTagError):
+        parse_model_record(text)
+
+
+def test_duplicate_key_and_tag_directive_are_rejected_in_schema_v2() -> None:
+    with pytest.raises(DuplicateYamlKeyError):
+        parse_model_record("schema_version: 2\nid: a\nname: First\nname: Second\nfamily: image\n")
+    with pytest.raises(UnsafeYamlTagError):
+        parse_model_record(
+            "%TAG !e! tag:example.com,2020:\n---\n"
+            "schema_version: 2\nid: ok\nname: N\nfamily: image\nv: !e!thing x\n"
+        )

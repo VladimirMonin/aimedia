@@ -29,12 +29,31 @@ class ProviderModelBinding(DomainModel):
 
     Создаётся Model Registry (E03); `remote_model_id` — то, что реально уходит
     provider. YAML хранит bindings и ограничения, а mapping в параметры API
-    выполняет Python adapter (решение baseline D07).
+    выполняет Python adapter (решение baseline D07). `api_family`/`upstream`
+    несут выбранный route (M1); без них binding остаётся legacy-маршрутом с
+    автоматическим routing.
     """
 
     provider_id: NonEmptyStr
     remote_model_id: NonEmptyStr
+    api_family: str | None = None
+    upstream: str | None = None
     options: dict[str, object] = {}
+
+
+class ResolvedBinding(DomainModel):
+    """Сохранённый snapshot выбранного route Job (M1).
+
+    Ровно четыре идентификатора маршрута: `provider_id`, `remote_model_id`,
+    `api_family`, `upstream`. Никаких credentials, base URL, raw wire JSON или
+    полного capabilities dump: снимок фиксируется и подтверждённо сохраняется
+    до оплаченного POST.
+    """
+
+    provider_id: NonEmptyStr
+    remote_model_id: NonEmptyStr
+    api_family: str | None = None
+    upstream: str | None = None
 
 
 class RemoteOperation(StrEnum):

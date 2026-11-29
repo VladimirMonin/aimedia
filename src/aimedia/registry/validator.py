@@ -46,11 +46,13 @@ from aimedia.domain.requests import ImageGenerationRequest
 from aimedia.logging import EventLogger
 from aimedia.registry.events import log_model_validation_failed
 from aimedia.registry.models import (
+    ApiFamily,
     CapabilityNode,
     EffectiveModelDefinition,
     ModelStatus,
     ParameterSpec,
     ParameterType,
+    Upstream,
 )
 
 # `final_format` не сверяется с enum Registry: это локальный конечный формат
@@ -58,6 +60,15 @@ from aimedia.registry.models import (
 _REFERENCE_CAPABILITY = "reference_images"
 _MULTIPLE_OUTPUTS_CAPABILITY = "multiple_outputs"
 _MAX_IMAGES_PARAMETER = "max_images"
+# Три GPT-модели с documented MIE-условиями; сама проверка ниже принадлежит
+# явному fixed-MIE маршруту (M1), а не provider_id или списку remote IDs.
+_MIE_CONSTRAINED_GPT_MODELS: frozenset[str] = frozenset(
+    {
+        "openai/gpt-5.4-image-2",
+        "openai/gpt-image-2.5-sunburst",
+        "openai/gpt-image-2.5-flare",
+    }
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -144,13 +155,16 @@ def _validate_gpt_mie_settings(
     """Exact fixed-MIE catalog constraints; no generic conditional-rule language.
 
     Defaults still come from the effective definition. Sources: GPT model pages
-    (2026-10-01/04): auto only at 1K; 1:1 unavailable at 4K.
+    (2026-10-01/04): auto only at 1K; 1:1 unavailable at 4K. M1: условие
+    проверяет явный fixed-MIE route (api_family + upstream), а не `provider_id`:
+    тот же remote ID на legacy-маршруте без закреплённого MIE upstream этих
+    ограничений не получает.
     """
-    if effective.provider_id != "polza" or effective.remote_model_id not in {
-        "openai/gpt-5.4-image-2",
-        "openai/gpt-image-2.5-sunburst",
-        "openai/gpt-image-2.5-flare",
-    }:
+    if (
+        effective.api_family is not ApiFamily.POLZA_MEDIA_V1
+        or effective.upstream is not Upstream.MIE
+        or effective.remote_model_id not in _MIE_CONSTRAINED_GPT_MODELS
+    ):
         return
     resolution_spec = effective.parameters.get("resolution")
     ratio_spec = effective.parameters.get("aspect_ratio")

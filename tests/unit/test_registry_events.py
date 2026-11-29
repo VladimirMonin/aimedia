@@ -55,11 +55,17 @@ def _record(model_id: str = "synthetic-image", **overrides: object) -> ModelReco
         "model_id": model_id,
         "name": f"Synthetic {model_id}",
         "family": "image",
-        "status": ModelStatus.ACTIVE,
-        "parameters": {
-            "resolution": ParameterSpec(type=ParameterType.ENUM, values=("1K", "2K"), default="1K")
+        "providers": {
+            "polza": ProviderBinding(
+                remote_model_id="synthetic/remote",
+                status=ModelStatus.ACTIVE,
+                parameters={
+                    "resolution": ParameterSpec(
+                        type=ParameterType.ENUM, values=("1K", "2K"), default="1K"
+                    )
+                },
+            )
         },
-        "providers": {"polza": ProviderBinding(remote_model_id="synthetic/remote")},
     }
     payload.update(overrides)
     return ModelRecord(**payload)  # type: ignore[arg-type]

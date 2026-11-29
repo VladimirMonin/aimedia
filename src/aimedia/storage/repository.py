@@ -14,6 +14,9 @@ Repository — единственное место, где строка SQLite �
 - payload-колонки (`request_json`, `response_json`, `usage_json`, `error_json`,
   `recovery_json`, `metadata_json`) хранят тело соответствующего доменного DTO в
   provider-neutral форме; секретов, base64-байтов и бинарных данных там нет;
+  `request_json` — versioned-конверт M1 `{snapshot_version:2, request,
+  resolved_binding}` поверх прежней колонки: исторический flat request остаётся
+  читаемым, новая SQL-колонка не требуется;
 - `cost_amount` — decimal-as-TEXT: `Decimal` проходит через строку без
   промежуточного float, а `cost_currency` присутствует ровно тогда, когда известна
   сумма, поэтому «ноль в RUB» и «цена неизвестна» не сводятся друг к другу;
@@ -59,7 +62,13 @@ from aimedia.domain.inputs import (
     PromptSourceKind,
 )
 from aimedia.domain.job import Job, JobRecovery, JobRelation, JobResult
-from aimedia.domain.refs import ModelRef, ProviderRef, RemoteJobRef, RemoteOperation
+from aimedia.domain.refs import (
+    ModelRef,
+    ProviderRef,
+    RemoteJobRef,
+    RemoteOperation,
+    ResolvedBinding,
+)
 from aimedia.domain.requests import ImageGenerationRequest, JobKind
 from aimedia.domain.state import JobStatus
 from aimedia.logging import EventLogger
@@ -68,6 +77,7 @@ from aimedia.storage.errors import (
     DatabaseBusyError,
     InvalidStoredJobStatusError,
     NestedStorageTransactionError,
+    UnknownRequestSnapshotVersionError,
     is_database_busy,
 )
 from aimedia.storage.events import (
@@ -90,6 +100,10 @@ from aimedia.storage.models import (
 # Начинается с подчёркивания, чтобы не пересечься с provider metadata: это
 # структурная запись repository, а не часть нормализованного ответа provider.
 RESULT_ARTIFACT_POSITIONS_KEY = "_result_artifact_positions"
+
+# Версия конверта snapshot запроса в `request_json` (M1): плоский исторический
+# request остаётся читаемым, новая SQL-колонка не требуется.
+REQUEST_SNAPSHOT_VERSION = 2
 
 # Модели одной операции repository: строка Job, её дочерние строки и связь входа с
 # managed-копией (schema v2, `CN-01`). Список один, поэтому связанная таблица не
@@ -148,6 +162,35 @@ def _load_json(text: str | None) -> Any:
     if text is None or text == "":
         return None
     return json.loads(text)
+
+
+def _read_request_snapshot(
+    record: JobRecord,
+) -> tuple[ImageGenerationRequest, ResolvedBinding | None]:
+    """Прочитать request и снимок route из `request_json` (конверт M1 или flat).
+
+    Исторический flat request читается как есть: отсутствующие новые поля
+    (`resolved_binding`) становятся `None`, массовой перезаписи старых строк нет.
+    Конверт распознаётся по ключу `snapshot_version`; неизвестная версия даёт
+    понятную :class:`UnknownRequestSnapshotVersionError` без потери строки.
+    """
+    payload = _load_json(record.request_json)
+    if payload is None:
+        raise ValueError(f"Job {record.id} без сохранённого request snapshot")
+    if not isinstance(payload, dict):
+        raise ValueError(f"Job {record.id} с некорректным request snapshot")
+    if "snapshot_version" not in payload:
+        # Исторический flat request (до конверта M1).
+        return ImageGenerationRequest.model_validate(payload), None
+    version = payload.get("snapshot_version")
+    if type(version) is not int or version != REQUEST_SNAPSHOT_VERSION:
+        raise UnknownRequestSnapshotVersionError(version)
+    request_payload = payload.get("request")
+    if not isinstance(request_payload, dict):
+        raise ValueError(f"Job {record.id} без сохранённого request snapshot")
+    binding_payload = payload.get("resolved_binding")
+    binding = ResolvedBinding.model_validate(binding_payload) if binding_payload else None
+    return ImageGenerationRequest.model_validate(request_payload), binding
 
 
 def _utc_text(value: datetime) -> str:
@@ -415,7 +458,7 @@ class PeeweeJobRepository:
             "compiled_prompt": prompt.text if prompt is not None else None,
             "compiled_prompt_sha256": prompt.sha256 if prompt is not None else None,
             "compiled_prompt_source_count": prompt.source_count if prompt is not None else None,
-            "request_json": _dump_json(job.request.model_dump(mode="json")),
+            "request_json": self._request_snapshot(job),
             "response_json": self._response_snapshot(job.result, result_positions),
             "usage_json": _usage_json(job.usage) if job.usage is not None else None,
             "cost_amount": _cost_amount_text(cost) if cost is not None else None,
@@ -443,6 +486,25 @@ class PeeweeJobRepository:
         if record is None:
             raise ValueError(f"Job с id={job.id} не найден для обновления")
         return cast(JobRecord, record)
+
+    @staticmethod
+    def _request_snapshot(job: Job) -> str:
+        """Конверт snapshot v2 поверх существующего `request_json` (M1).
+
+        Форма: `{"snapshot_version":2, "request":{...}, "resolved_binding":{...}}`.
+        Публичный `Job.request` остаётся прежним request DTO; снимок выбранного
+        route сохраняется тем же конвертом без новой SQL-колонки.
+        """
+        binding = job.resolved_binding
+        return _dump_json(
+            {
+                "snapshot_version": REQUEST_SNAPSHOT_VERSION,
+                "request": job.request.model_dump(mode="json"),
+                "resolved_binding": binding.model_dump(mode="json")
+                if binding is not None
+                else None,
+            }
+        )
 
     @staticmethod
     def _response_snapshot(result: JobResult | None, result_positions: Sequence[int]) -> str | None:
@@ -559,6 +621,7 @@ class PeeweeJobRepository:
         artifact_rows = self._artifact_rows(record)
         result = self._result(record, artifact_rows)
         result_positions = set(self._result_positions(record))
+        request, resolved_binding = _read_request_snapshot(record)
         artifacts = tuple(
             self._artifact(row)
             for position, row in enumerate(artifact_rows)
@@ -572,7 +635,8 @@ class PeeweeJobRepository:
             provider=ProviderRef(id=record.provider_id),
             model=ModelRef(id=record.model_id),
             remote_model_id=record.remote_model_id,
-            request=self._request(record),
+            request=request,
+            resolved_binding=resolved_binding,
             inputs=self._inputs(record),
             prompt_sources=self._prompt_sources(record),
             compiled_prompt=self._compiled_prompt(record),
@@ -606,12 +670,6 @@ class PeeweeJobRepository:
         if payload is None:
             return ()
         return tuple(int(value) for value in payload.get(RESULT_ARTIFACT_POSITIONS_KEY) or ())
-
-    def _request(self, record: JobRecord) -> ImageGenerationRequest:
-        payload = _load_json(record.request_json)
-        if payload is None:
-            raise ValueError(f"Job {record.id} без сохранённого request snapshot")
-        return ImageGenerationRequest.model_validate(payload)
 
     @staticmethod
     def _compiled_prompt(record: JobRecord) -> CompiledPrompt | None:

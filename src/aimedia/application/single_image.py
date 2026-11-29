@@ -38,7 +38,7 @@ from aimedia.domain.ports import (
     ProviderGateway,
     ProviderResult,
 )
-from aimedia.domain.refs import ProviderJobState, ProviderModelBinding
+from aimedia.domain.refs import ProviderJobState, ProviderModelBinding, ResolvedBinding
 from aimedia.domain.requests import ImageGenerationRequest
 from aimedia.domain.state import JobStatus, ensure_transition
 from aimedia.logging import EventLogger, redact
@@ -224,7 +224,21 @@ async def generate_image(
             raise ImageHistoryError(job)
         return _fail(repository, archived, preparation_error, now())
     assert setup is not None
-    job = _save_confirmed(repository, _updated(job, remote_model_id=setup.binding.remote_model_id))
+    job = _save_confirmed(
+        repository,
+        _updated(
+            job,
+            remote_model_id=setup.binding.remote_model_id,
+            # Snapshot выбранного route фиксируется и подтверждённо сохраняется
+            # ТОМ ЖЕ core writer'ом ДО оплаченного POST (шаг 8 карты M1).
+            resolved_binding=ResolvedBinding(
+                provider_id=setup.binding.provider_id,
+                remote_model_id=setup.binding.remote_model_id,
+                api_family=setup.binding.api_family,
+                upstream=setup.binding.upstream,
+            ),
+        ),
+    )
     event("validation_completed")
 
     submission_error: JobError | None = None

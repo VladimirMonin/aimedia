@@ -35,6 +35,7 @@ from enum import StrEnum
 
 from pydantic import Field
 
+from aimedia.registry.errors import ProviderRequiredError
 from aimedia.registry.models import (
     CapabilityNode,
     CatalogPricing,
@@ -43,6 +44,7 @@ from aimedia.registry.models import (
     ModelRecord,
     ParameterSpec,
     ParameterType,
+    ProviderBinding,
     RegistryModel,
     ScalarValue,
 )
@@ -166,25 +168,46 @@ def build_model_view(effective: EffectiveModelDefinition) -> ModelView:
     )
 
 
-def build_model_list(records: Iterable[ModelRecord]) -> tuple[ModelSummaryView, ...]:
+def build_model_list(
+    records: Iterable[ModelRecord], provider_id: str | None = None
+) -> tuple[ModelSummaryView, ...]:
     """Построить стабильно упорядоченный список моделей Registry.
 
     `models list` не должен иметь отдельного hardcoded списка
     (`06-model-registry.md`, «`models list` и Registry»): сводки выводятся из
     загруженных записей и сортируются по каноническому ID.
+
+    M1: статус — route-specific. Вызов без `provider_id` допустим только для
+    записи с ровно одним binding; несколько (или ноль) bindings требуют явного
+    provider (:class:`~aimedia.registry.errors.ProviderRequiredError`) — общий
+    «active» по случайному binding не вычисляется. С явным `provider_id` в список
+    попадают только записи с binding к нему, со статусом этого binding.
     """
-    summaries = [
-        ModelSummaryView(
-            id=record.model_id,
-            name=record.name,
-            family=record.family.value,
-            status=record.status.value,
-            aliases=tuple(record.aliases),
-            providers=tuple(sorted(record.providers)),
+    summaries = []
+    for record in records:
+        binding = _summary_binding(record, provider_id)
+        if binding is None:
+            continue
+        summaries.append(
+            ModelSummaryView(
+                id=record.model_id,
+                name=record.name,
+                family=record.family.value,
+                status=binding.status.value,
+                aliases=tuple(record.aliases),
+                providers=tuple(sorted(record.providers)),
+            )
         )
-        for record in records
-    ]
     return tuple(sorted(summaries, key=lambda summary: summary.id))
+
+
+def _summary_binding(record: ModelRecord, provider_id: str | None) -> ProviderBinding | None:
+    """Binding для сводки списка: явный provider либо ровно один binding записи."""
+    if provider_id is not None:
+        return record.providers.get(provider_id)
+    if len(record.providers) != 1:
+        raise ProviderRequiredError(record.model_id, available=sorted(record.providers))
+    return next(iter(record.providers.values()))
 
 
 def render_model_help(view: ModelView) -> str:

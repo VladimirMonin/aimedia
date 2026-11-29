@@ -48,6 +48,16 @@ description: "Читай при изменении SQLite-истории aimedia
   `managed_input_copies` создаётся заново с новым `input.id`; файловое имя копии
   зависит от Job ID и position, а не от `input.id`. Нарушение `UNIQUE(local_path)`
   откатывает весь `save`, не теряя прежний Job и его связи.
+- `request_json` — versioned-конверт snapshot M1
+  `{"snapshot_version":2, "request":{...}, "resolved_binding":{...}}` поверх
+  прежней колонки (новая SQL-колонка не требуется): публичный `Job.request`
+  остаётся прежним request DTO, исторический flat request читается как есть
+  (новые поля → `None`), массовой перезаписи старых строк нет. Неизвестная версия
+  snapshot — типизированная `UnknownRequestSnapshotVersionError` без потери
+  строки; downgrade со старым бинарником не обещается. Перед первой записью
+  существующей БД новой версией нужен подтверждённый quiescent offline backup по
+  [backup-contract](../docs/plans/backup-contract.md); тесты на реальных БД
+  используют временные копии.
 - Копия входа — не `Artifact`: она не входит в `JobResult` и не влияет на `--out`.
 - `DatabaseManager` до connect/migrate проверяет сам SQLite leaf: symlink/junction
   и non-regular leaf запрещены с `StorageError`, без cleanup/изменения target.

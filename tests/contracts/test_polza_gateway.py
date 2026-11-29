@@ -130,12 +130,17 @@ def _effective(
         model_id=MODEL_ID,
         name="Synthetic image",
         family="image",
-        status=ModelStatus.ACTIVE,
-        capabilities={},
-        inputs={},
-        outputs={},
-        parameters=parameters or {},
-        providers={PROVIDER_ID: ProviderBinding(remote_model_id=SYNTHETIC_REMOTE_MODEL_ID)},
+        providers={
+            PROVIDER_ID: ProviderBinding(
+                remote_model_id=SYNTHETIC_REMOTE_MODEL_ID,
+                api_family="polza-media-v1",
+                status=ModelStatus.ACTIVE,
+                capabilities={},
+                inputs={},
+                outputs={},
+                parameters=parameters or {},
+            )
+        },
     )
     return ModelResolver([record]).resolve(MODEL_ID, PROVIDER_ID)
 

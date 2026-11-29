@@ -1,18 +1,23 @@
-"""Типизированные DTO записей Model Registry.
+"""Типизированные DTO записей Model Registry: схема v2 и effective definition.
 
-Схема описана в `docs/plans/06-model-registry.md`. Один YAML-документ — одна
-логическая модель. Модели Registry неизменяемы и запрещают лишние поля
-(`extra="forbid"`), чтобы опечатка или незапланированное расширение схемы не
-проходили молча.
+Схема описана в `docs/plans/06-model-registry.md`; schema v2 (карта M1) хранит в
+записи только identity (`model_id`, `name`, `family`, `aliases`, `docs`), а полное
+effective описание маршрута — в `providers.<provider_id>`: `remote_model_id`,
+API family, upstream, route-specific status, capabilities/inputs/outputs/
+parameters, verification и pricing. Между bindings не наследуются ограничения и
+цены. Один YAML-документ — одна логическая модель. Модели Registry неизменяемы и
+запрещают лишние поля (`extra="forbid"`), чтобы опечатка или незапланированное
+расширение схемы не проходили молча.
 
-Инварианты, важные для последующего effective-resolver (C05b):
+Инварианты:
 
 - неизвестное ограничение остаётся ``None``, а не превращается в придуманное число;
-- ``providers.<name>`` хранит только binding к конкретной модели через provider
-  (remote ID и сужение ограничений), но не provider config (ключи, base URL,
-  timeout);
+- binding хранит только binding к конкретной модели через provider (remote ID,
+  route и ограничения), но не provider config (ключи, base URL, timeout);
 - провенанс (`verification`/`verified_at`) подтверждает свежесть данных, но не
-  выдаёт наличие YAML-записи за проверенную поддержку модели.
+  выдаёт наличие YAML-записи за проверенную поддержку модели;
+- model status **route-specific** и живёт внутри binding: общий «active» по
+  случайному binding не вычисляется (M1).
 """
 
 from __future__ import annotations
@@ -31,7 +36,7 @@ from pydantic import (
     model_validator,
 )
 
-from aimedia.domain.base import ExactDecimal
+from aimedia.domain.base import CurrencyCode, ExactDecimal
 
 # Канонический ID и alias: lowercase-kebab-case (`06-model-registry.md`,
 # «Требования к ID»). Одно написание на концепт — точек, слэшей и подчёркиваний нет.
@@ -55,12 +60,39 @@ class Family(StrEnum):
 
 
 class ModelStatus(StrEnum):
-    """Жизненный статус записи Registry."""
+    """Жизненный статус конкретного binding (маршрута) Registry."""
 
     ACTIVE = "active"
     EXPERIMENTAL = "experimental"
     DEPRECATED = "deprecated"
     DISABLED = "disabled"
+
+
+class ApiFamily(StrEnum):
+    """Закрытый набор transport families (schema v2; таблица контракта M1).
+
+    Состав набора заморожен контрактом M1 до начала правки M2; новая family
+    получает значение вместе с контрактом, но **не** разрешает произвольный
+    endpoint: submit требует работающего adapter выбранной семьи. Guard
+    submit-пути (mapper) типизированно отказывает и для `null`, и для семьи без
+    adapter. `null` у binding означает читаемые legacy metadata без исполняемого
+    adapter и не разрешает submit.
+    """
+
+    POLZA_MEDIA_V1 = "polza-media-v1"
+    OPENROUTER_IMAGES_V1 = "openrouter-images-v1"
+
+
+class Upstream(StrEnum):
+    """Явно закреплённый upstream slug маршрута.
+
+    Рассматриваемые маршруты закрепляют `mie` (fixed Polza MIE) или `openai`;
+    `None` сохраняет только прежнее явно допустимое автоматическое routing
+    legacy binding.
+    """
+
+    MIE = "mie"
+    OPENAI = "openai"
 
 
 class ParameterType(StrEnum):
@@ -150,31 +182,6 @@ class ParameterSpec(RegistryModel):
                 raise ValueError("default параметра меньше min")
             if self.max is not None and default > self.max:
                 raise ValueError("default параметра больше max")
-
-
-class ParameterOverride(RegistryModel):
-    """Сужение параметра для конкретного binding provider.
-
-    Override может только ограничить базовую модель (уже набор значений, более
-    узкие границы, заменённый default); решение о слиянии принимает resolver C05b.
-    """
-
-    values: tuple[ScalarValue, ...] | None = None
-    min: int | float | None = None
-    max: int | float | None = None
-    default: ScalarValue | None = None
-
-
-class ProviderBinding(RegistryModel):
-    """Binding логической модели к provider.
-
-    Не содержит provider config: ключей, base URL и HTTP timeout здесь быть не
-    должно (`06-model-registry.md`, «Provider binding — не provider adapter config»).
-    `parameter_map` в v0.1 неактивен (baseline D07), поэтому не входит в схему.
-    """
-
-    remote_model_id: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
-    parameter_overrides: dict[MetricName, ParameterOverride] = Field(default_factory=dict)
 
 
 class InputLimit(RegistryModel):
@@ -276,28 +283,54 @@ class CatalogPricing(RegistryModel):
         return self
 
 
+class ProviderBinding(RegistryModel):
+    """Полный binding логической модели к provider (schema v2).
+
+    Содержит полное effective описание одного маршрута: `remote_model_id`, API
+    family и upstream выбранного route, route-specific status, effective
+    capabilities/inputs/outputs/parameters, провенанс, billing-метаданные route и
+    published pricing. Между bindings не наследуются ограничения и цены.
+
+    Не содержит provider config: ключей, base URL и HTTP timeout здесь быть не
+    должно (`06-model-registry.md`, «Provider binding — не provider adapter config»).
+    `billing_currency`/`billing_unit` — небольшие метаданные route для объяснения
+    стоимости (RUB/image либо RUB/token), а не вычислительный движок тарифов.
+    """
+
+    remote_model_id: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
+    api_family: ApiFamily | None = None
+    upstream: Upstream | None = None
+    status: ModelStatus
+    capabilities: dict[MetricName, CapabilityValue] = Field(default_factory=dict)
+    inputs: dict[MetricName, InputLimit] = Field(default_factory=dict)
+    outputs: dict[MetricName, InputLimit] = Field(default_factory=dict)
+    parameters: dict[MetricName, ParameterSpec] = Field(default_factory=dict)
+    verification: Verification | None = None
+    verified_at: date | None = None
+    billing_currency: CurrencyCode | None = None
+    billing_unit: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)] | None = (
+        None
+    )
+    pricing: CatalogPricing | None = None
+
+
 class ModelRecord(RegistryModel):
-    """Одна логическая модель Registry.
+    """Одна логическая модель Registry (schema v2).
 
     `model_id` — канонический локальный ID (`06-model-registry.md`, «Канонический
-    Model ID»), `providers` — bindings к provider с их remote ID.
+    Model ID»), `providers` — полные bindings к provider с их remote ID и route.
+    Запись хранит только identity; status и ограничения route-specific и живут в
+    binding. `schema_version` — версия исходного документа (1 нормализуется через
+    `aimedia.registry.compat`, 2 читается напрямую).
     """
 
     schema_version: int
     model_id: CanonicalId
     name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
     family: Family
-    status: ModelStatus
     aliases: tuple[CanonicalId, ...] = ()
-    capabilities: dict[MetricName, CapabilityValue] = Field(default_factory=dict)
-    inputs: dict[MetricName, InputLimit] = Field(default_factory=dict)
-    outputs: dict[MetricName, InputLimit] = Field(default_factory=dict)
-    parameters: dict[MetricName, ParameterSpec] = Field(default_factory=dict)
-    providers: dict[MetricName, ProviderBinding] = Field(default_factory=dict)
-    verification: Verification | None = None
-    verified_at: date | None = None
     docs: DocsRef | None = None
-    pricing: CatalogPricing | None = None
+    providers: dict[MetricName, ProviderBinding] = Field(default_factory=dict)
 
     @field_validator("model_id")
     @classmethod
@@ -328,11 +361,11 @@ class ModelRecord(RegistryModel):
 class EffectiveModelDefinition(RegistryModel):
     """Итоговое описание модели для выбранного provider.
 
-    Строится как `Base Model Definition + Provider Binding Overrides` и является
-    тем объектом, с которым работает последующая validation
-    (`06-model-registry.md`, «Effective Model Definition»), а не сырая запись
-    Registry. `parameters` здесь — уже суженные параметры binding'а, поэтому
-    default гарантированно входит в эффективный допустимый набор.
+    Строится из canonical identity записи и **полного выбранного binding** — это
+    тот объект, с которым работает validation (`06-model-registry.md`,
+    «Effective Model Definition»), views и adapter, а не сырая запись Registry.
+    Ограничения, status, pricing и route-поля берутся строго из одного binding:
+    данные другого provider не смешиваются (M1).
 
     `remote_model_id` переносится из binding без переименования: mapping в поля
     API выполняет provider adapter (решение baseline D07), а не Registry.
@@ -357,9 +390,16 @@ class EffectiveModelDefinition(RegistryModel):
     verified_at: date | None = None
     docs: DocsRef | None = None
     pricing: CatalogPricing | None = None
+    api_family: ApiFamily | None = None
+    upstream: Upstream | None = None
+    billing_currency: CurrencyCode | None = None
+    billing_unit: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)] | None = (
+        None
+    )
 
 
 __all__ = [
+    "ApiFamily",
     "EffectiveModelDefinition",
     "CanonicalId",
     "CapabilityNode",
@@ -369,11 +409,11 @@ __all__ = [
     "InputLimit",
     "ModelRecord",
     "ModelStatus",
-    "ParameterOverride",
     "ParameterSpec",
     "ParameterType",
     "ProviderBinding",
     "RegistryModel",
     "ScalarValue",
+    "Upstream",
     "Verification",
 ]

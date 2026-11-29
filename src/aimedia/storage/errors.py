@@ -34,6 +34,19 @@ class InvalidStoredJobStatusError(StorageError):
         super().__init__("Сохранённый статус Job некорректен")
 
 
+class UnknownRequestSnapshotVersionError(StorageError):
+    """Неизвестная версия snapshot запроса в существующем `request_json`.
+
+    Конверт snapshot versioned (M1): исторический flat request читается как есть,
+    неизвестная будущая версия даёт понятную storage-ошибку без потери и
+    перезаписи строки — downgrade-совместимость со старым бинарником не обещается.
+    """
+
+    def __init__(self, version: object) -> None:
+        super().__init__(f"Неизвестная версия snapshot запроса в истории: {version!r}")
+        self.version = version
+
+
 class DatabaseOwnershipError(StorageError):
     """Соединение используется не тем потоком, который его открыл.
 

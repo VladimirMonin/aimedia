@@ -37,6 +37,7 @@ from aimedia.storage.errors import (
     NestedStorageTransactionError,
     SchemaTooNewError,
     StorageError,
+    UnknownRequestSnapshotVersionError,
     is_database_busy,
 )
 from aimedia.storage.events import (
@@ -98,6 +99,7 @@ __all__ = [
     "InputRecord",
     "InvalidStoredCostReportError",
     "InvalidStoredJobStatusError",
+    "UnknownRequestSnapshotVersionError",
     "JOB_CREATED_EVENT",
     "JOB_STATE_CHANGED_EVENT",
     "JobRecord",

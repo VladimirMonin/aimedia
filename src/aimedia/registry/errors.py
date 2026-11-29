@@ -10,6 +10,8 @@ from __future__ import annotations
 from collections.abc import Iterable
 from typing import Any
 
+from pydantic import ValidationError as PydanticValidationError
+
 
 class RegistryError(Exception):
     """Базовая ошибка Registry с машинно различимым `code`."""
@@ -196,3 +198,40 @@ class InvalidProviderOverrideError(RegistryError):
         )
         self.parameter = parameter
         self.reason = reason
+
+
+class ProviderRequiredError(RegistryError):
+    """У записи нет ровно одного binding: нужен явно выбранный provider.
+
+    Общий lifecycle-статус по случайному binding не вычисляется (M1): у записи
+    с несколькими (или нулём) bindings без выбранного provider нет ни маршрута,
+    ни route-specific статуса.
+    """
+
+    code = "PROVIDER_REQUIRED"
+
+    def __init__(
+        self, model_id: str, *, available: Iterable[str] = (), path: object | None = None
+    ) -> None:
+        available_tuple = tuple(available)
+        super().__init__(
+            f"запись {model_id!r} требует явно выбранного provider; bindings: {available_tuple}",
+            path=path,
+            details={"model_id": model_id, "available": list(available_tuple)},
+        )
+        self.model_id = model_id
+        self.available = available_tuple
+
+
+def pydantic_error_details(exc: PydanticValidationError) -> list[dict[str, Any]]:
+    """Свести ошибки Pydantic к переносимому виду без внутренних объектов."""
+    details: list[dict[str, Any]] = []
+    for error in exc.errors():
+        details.append(
+            {
+                "loc": [str(part) for part in error["loc"]],
+                "msg": error["msg"],
+                "type": error["type"],
+            }
+        )
+    return details

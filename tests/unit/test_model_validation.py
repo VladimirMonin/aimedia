@@ -41,7 +41,6 @@ from aimedia.registry import (
     InputLimit,
     ModelResolver,
     ModelStatus,
-    ParameterOverride,
     ParameterSpec,
     ParameterType,
     ProviderBinding,
@@ -61,6 +60,30 @@ def _seed_spec(minimum: int | None = 0, maximum: int | None = None) -> Parameter
     return ParameterSpec(type=ParameterType.INTEGER, min=minimum, max=maximum)
 
 
+def _binding(
+    *,
+    remote_model_id: str = "synthetic/remote",
+    status: ModelStatus = ModelStatus.ACTIVE,
+    parameters: dict[str, ParameterSpec] | None = None,
+    capabilities: dict[str, bool | CapabilityNode] | None = None,
+    inputs: dict[str, InputLimit] | None = None,
+    outputs: dict[str, InputLimit] | None = None,
+    api_family: str | None = None,
+    upstream: str | None = None,
+) -> ProviderBinding:
+    """Полный binding v2: effective ограничения и route живут внутри binding."""
+    return ProviderBinding(
+        remote_model_id=remote_model_id,
+        api_family=api_family,
+        upstream=upstream,
+        status=status,
+        capabilities=capabilities or {},
+        inputs=inputs or {},
+        outputs=outputs or {},
+        parameters=parameters if parameters is not None else {"resolution": _resolution_enum()},
+    )
+
+
 def _record(
     *,
     model_id: str = "synthetic-image",
@@ -72,19 +95,26 @@ def _record(
     outputs: dict[str, InputLimit] | None = None,
     status: ModelStatus = ModelStatus.ACTIVE,
     binding: ProviderBinding | None = None,
+    bindings: dict[str, ProviderBinding] | None = None,
 ) -> ModelRecord:
+    if bindings is None:
+        bindings = {
+            provider_id: binding
+            or _binding(
+                status=status,
+                parameters=parameters,
+                capabilities=capabilities,
+                inputs=inputs,
+                outputs=outputs,
+            )
+        }
     return ModelRecord(
         schema_version=1,
         model_id=model_id,
         name=f"Synthetic {model_id}",
         family="image",
-        status=status,
         aliases=aliases,
-        capabilities=capabilities or {},
-        inputs=inputs or {},
-        outputs=outputs or {},
-        parameters=parameters if parameters is not None else {"resolution": _resolution_enum()},
-        providers={provider_id: binding or ProviderBinding(remote_model_id="synthetic/remote")},
+        providers=bindings,
     )
 
 
@@ -127,6 +157,7 @@ def _request(
     images: list | None = None,
     max_images: int = 1,
     aspect_ratio: str | None = None,
+    quality: str | None = None,
 ) -> ImageGenerationRequest:
     return ImageGenerationRequest(
         provider=ProviderRef(id=provider_id),
@@ -137,6 +168,7 @@ def _request(
         seed=seed,
         max_images=max_images,
         aspect_ratio=aspect_ratio,
+        quality=quality,
     )
 
 
@@ -439,20 +471,102 @@ def test_unknown_limit_without_bound_stays_accepted() -> None:
     assert validated.model_id == "synthetic-image"
 
 
-def test_provider_override_narrows_resolution() -> None:
-    """Provider override действительно сужает набор: 4K из базы становится невалидным."""
-    binding = ProviderBinding(
-        remote_model_id="synthetic/narrowed",
-        parameter_overrides={"resolution": ParameterOverride(values=("1K", "2K"))},
+def test_binding_parameters_are_isolated_per_provider_route() -> None:
+    """Route isolation (M1): одна модель имеет разные controls у двух providers.
+
+    Ограничения bindings не перетекают друг к другу; поле, заявленное только на
+    другом route, не исчезает молча — оно остаётся явным `UNSUPPORTED_PARAMETER`.
+    """
+    polza = _binding(
+        parameters={
+            "resolution": ParameterSpec(type=ParameterType.ENUM, values=("1K", "2K"), default="1K")
+        }
     )
-    effective = _effective(binding=binding, parameters={"resolution": _resolution_enum()})
+    vendor = _binding(
+        remote_model_id="vendor/other",
+        parameters={"quality": ParameterSpec(type=ParameterType.ENUM, values=("low", "high"))},
+    )
+    resolver = ModelResolver([_record(bindings={"polza": polza, "vendor": vendor})])
+    polza_effective = resolver.resolve("synthetic-image", "polza")
+    vendor_effective = resolver.resolve("synthetic-image", "vendor")
 
+    assert set(polza_effective.parameters) == {"resolution"}
+    assert set(vendor_effective.parameters) == {"quality"}
+    assert polza_effective.remote_model_id == "synthetic/remote"
+    assert vendor_effective.remote_model_id == "vendor/other"
+    with pytest.raises(UnsupportedParameterError) as excinfo:
+        validate_model_request(vendor_effective, _request(provider_id="vendor", resolution="1K"))
+    assert excinfo.value.details["parameter"] == "resolution"
+    with pytest.raises(UnsupportedParameterError):
+        validate_model_request(polza_effective, _request(provider_id="polza", quality="low"))
+
+
+def test_status_is_route_specific_per_binding() -> None:
+    """Model status живёт в binding: один route active, другой — disabled."""
+    resolver = ModelResolver(
+        [
+            _record(
+                bindings={
+                    "polza": _binding(),
+                    "vendor": _binding(remote_model_id="vendor/other", status=ModelStatus.DISABLED),
+                }
+            )
+        ]
+    )
+    assert resolver.resolve("synthetic-image", "polza").status is ModelStatus.ACTIVE
+    vendor = resolver.resolve("synthetic-image", "vendor")
+    submits, error = _submit_count_after_validation(vendor, _request(provider_id="vendor"))
+    assert submits == 0 and isinstance(error, UnsupportedCapabilityError)
+
+
+def test_mie_conditional_constraints_check_route_not_provider_id() -> None:
+    """MIE-условия действуют по route (api_family+upstream), а не по provider_id."""
+    constrained = {
+        "resolution": ParameterSpec(
+            type=ParameterType.ENUM, values=("1K", "2K", "4K"), default="1K"
+        ),
+        "aspect_ratio": ParameterSpec(
+            type=ParameterType.ENUM, values=("auto", "1:1", "16:9"), default="auto"
+        ),
+    }
+    request = _request(resolution="2K", aspect_ratio="auto")
+    route_mie = _binding(
+        remote_model_id="openai/gpt-5.4-image-2",
+        api_family="polza-media-v1",
+        upstream="mie",
+        parameters=constrained,
+    )
+    auto_routing = _binding(
+        remote_model_id="openai/gpt-5.4-image-2",
+        api_family="polza-media-v1",
+        parameters=constrained,
+    )
+    with pytest.raises(InvalidParameterValueError):
+        validate_model_request(
+            ModelResolver([_record(binding=route_mie)]).resolve(
+                "synthetic-image", FAKE_PROVIDER_ID
+            ),
+            request,
+        )
+    validated = validate_model_request(
+        ModelResolver([_record(binding=auto_routing)]).resolve("synthetic-image", FAKE_PROVIDER_ID),
+        request,
+    )
+    assert validated.remote_model_id == "openai/gpt-5.4-image-2"
+
+
+def test_quality_values_come_from_effective_parameter_spec() -> None:
+    """Допустимые значения quality берутся из effective ParameterSpec (Media DTO — string)."""
+    enum_model = _effective(
+        parameters={"quality": ParameterSpec(type=ParameterType.ENUM, values=("low", "high"))}
+    )
     with pytest.raises(InvalidParameterValueError) as excinfo:
-        validate_model_request(effective, _request(resolution="4K"))
-    assert excinfo.value.details["allowed"] == ["1K", "2K"]
-
-    validated = validate_model_request(effective, _request(resolution="1K"))
-    assert validated.remote_model_id == "synthetic/narrowed"
+        validate_model_request(enum_model, _request(quality="ultra"))
+    assert excinfo.value.details["allowed"] == ["low", "high"]
+    free_model = _effective(parameters={"quality": ParameterSpec(type=ParameterType.STRING)})
+    assert validate_model_request(free_model, _request(quality="ultra")).request.quality == "ultra"
+    with pytest.raises(UnsupportedParameterError):
+        validate_model_request(_effective(parameters={}), _request(quality="low"))
 
 
 def test_alias_resolves_to_canonical_and_is_accepted() -> None:

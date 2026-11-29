@@ -41,10 +41,10 @@ from aimedia.registry import (
     InputLimit,
     ModelResolver,
     ModelStatus,
-    ParameterOverride,
     ParameterSpec,
     ParameterType,
     ProviderBinding,
+    ProviderRequiredError,
     UnknownModelError,
     build_model_list,
     build_model_view,
@@ -62,6 +62,40 @@ def _resolution_enum() -> ParameterSpec:
     return ParameterSpec(type=ParameterType.ENUM, values=("1K", "2K", "4K"), default="2K")
 
 
+def _binding(
+    *,
+    remote_model_id: str = "synthetic/remote",
+    status: ModelStatus = ModelStatus.ACTIVE,
+    capabilities: dict[str, bool | CapabilityNode] | None = None,
+    inputs: dict[str, InputLimit] | None = None,
+    outputs: dict[str, InputLimit] | None = None,
+    parameters: dict[str, ParameterSpec] | None = None,
+    verification_source: str | None = None,
+    checked_at: date | None = None,
+    api_family: str | None = None,
+    upstream: str | None = None,
+) -> ProviderBinding:
+    """Полный binding v2: effective ограничения и provenance живут в binding."""
+    from aimedia.registry.models import Verification
+
+    verification = None
+    if verification_source is not None:
+        verification = Verification(
+            checked_at=checked_at or date(2026, 1, 1), source=verification_source
+        )
+    return ProviderBinding(
+        remote_model_id=remote_model_id,
+        api_family=api_family,
+        upstream=upstream,
+        status=status,
+        capabilities=capabilities or {},
+        inputs=inputs or {},
+        outputs=outputs or {},
+        parameters=parameters if parameters is not None else {"resolution": _resolution_enum()},
+        verification=verification,
+    )
+
+
 def _record(
     *,
     model_id: str = "synthetic-image",
@@ -71,29 +105,29 @@ def _record(
     outputs: dict[str, InputLimit] | None = None,
     parameters: dict[str, ParameterSpec] | None = None,
     binding: ProviderBinding | None = None,
+    bindings: dict[str, ProviderBinding] | None = None,
     verification_source: str | None = None,
     checked_at: date | None = None,
 ) -> ModelRecord:
-    from aimedia.registry.models import Verification
-
-    verification = None
-    if verification_source is not None:
-        verification = Verification(
-            checked_at=checked_at or date(2026, 1, 1), source=verification_source
-        )
+    if bindings is None:
+        bindings = {
+            "polza": binding
+            or _binding(
+                capabilities=capabilities,
+                inputs=inputs,
+                outputs=outputs,
+                parameters=parameters,
+                verification_source=verification_source,
+                checked_at=checked_at,
+            )
+        }
     return ModelRecord(
         schema_version=1,
         model_id=model_id,
         name=f"Synthetic {model_id}",
         family="image",
-        status=ModelStatus.ACTIVE,
         aliases=aliases,
-        capabilities=capabilities or {},
-        inputs=inputs or {},
-        outputs=outputs or {},
-        parameters=parameters if parameters is not None else {"resolution": _resolution_enum()},
-        providers={"polza": binding or ProviderBinding(remote_model_id="synthetic/remote")},
-        verification=verification,
+        providers=bindings,
     )
 
 
@@ -111,15 +145,17 @@ def _request(*, resolution: str | None = None, final_format: FinalFormat | None 
     )
 
 
-def test_provider_override_changes_both_validation_and_json() -> None:
-    """Один override сужает и реально проверяемый набор, и отрендеренный JSON.
+def test_binding_parameters_change_both_validation_and_json() -> None:
+    """Один effective набор binding меняет и реально проверяемый набор, и JSON.
 
     Это доказывает, что help/JSON не имеют второй таблицы допустимых значений:
     `4K` исчезает из view и одновременно становится невалидным для validation.
     """
-    binding = ProviderBinding(
+    binding = _binding(
         remote_model_id="synthetic/narrowed",
-        parameter_overrides={"resolution": ParameterOverride(values=("1K", "2K"))},
+        parameters={
+            "resolution": ParameterSpec(type=ParameterType.ENUM, values=("1K", "2K"), default="2K")
+        },
     )
     effective = _effective(_record(binding=binding))
     view = build_model_view(effective)
@@ -224,17 +260,12 @@ def test_input_formats_match_json_and_block_jpeg_submit(tmp_path: Path) -> None:
     assert validate_model_request(effective, request.model_copy(update={"images": [images[0]]}))
 
 
-def test_max_images_override_min_matches_json_and_blocks_submit() -> None:
-    binding = ProviderBinding(
+def test_binding_max_images_min_matches_json_and_blocks_submit() -> None:
+    binding = _binding(
         remote_model_id="synthetic/narrowed",
-        parameter_overrides={"max_images": ParameterOverride(min=2)},
+        parameters={"max_images": ParameterSpec(type=ParameterType.INTEGER, min=2, max=4)},
     )
-    effective = _effective(
-        _record(
-            parameters={"max_images": ParameterSpec(type=ParameterType.INTEGER, min=1, max=4)},
-            binding=binding,
-        )
-    )
+    effective = _effective(_record(binding=binding))
     payload = json.loads(build_model_view(effective).model_dump_json())
     request = ImageGenerationRequest(
         provider=ProviderRef(id="polza"),
@@ -374,9 +405,11 @@ def test_required_parameter_and_string_length_view_match_pre_submit_validation()
 
 def test_help_and_json_render_same_narrowed_values() -> None:
     """Human-help и JSON выводятся из одной view и не расходятся по значениям."""
-    binding = ProviderBinding(
+    binding = _binding(
         remote_model_id="synthetic/narrowed",
-        parameter_overrides={"resolution": ParameterOverride(values=("1K",), default="1K")},
+        parameters={
+            "resolution": ParameterSpec(type=ParameterType.ENUM, values=("1K",), default="1K")
+        },
     )
     effective = _effective(_record(binding=binding))
     view = build_model_view(effective)
@@ -481,6 +514,62 @@ def test_model_list_is_derived_from_records_without_second_table() -> None:
     assert [summary.id for summary in summaries] == ["synthetic-a", "synthetic-b"]
     assert summaries[1].aliases == ("syn-b",)
     assert summaries[0].providers == ("polza",)
+
+
+def test_model_list_status_is_route_specific_and_requires_explicit_provider() -> None:
+    """M1: несколько bindings требуют явного provider; общий status не вычисляется."""
+    multi = _record(
+        bindings={
+            "polza": _binding(status=ModelStatus.ACTIVE),
+            "vendor": _binding(remote_model_id="vendor/other", status=ModelStatus.DISABLED),
+        }
+    )
+    with pytest.raises(ProviderRequiredError):
+        build_model_list([multi])
+    polza_summaries = build_model_list([multi], provider_id="polza")
+    assert polza_summaries[0].status == "active"
+    vendor_summaries = build_model_list([multi], provider_id="vendor")
+    assert vendor_summaries[0].status == "disabled"
+    # Запись без binding к выбранному provider не попадает в список этого provider.
+    assert build_model_list([multi], provider_id="absent") == ()
+
+
+def test_view_is_route_isolated_for_two_providers_of_one_model() -> None:
+    """Route isolation: view и validation каждого provider не смешивают controls."""
+    record = _record(
+        bindings={
+            "polza": _binding(
+                parameters={
+                    "resolution": ParameterSpec(
+                        type=ParameterType.ENUM, values=("1K", "2K"), default="1K"
+                    )
+                }
+            ),
+            "vendor": _binding(
+                remote_model_id="vendor/other",
+                status=ModelStatus.EXPERIMENTAL,
+                parameters={"quality": ParameterSpec(type=ParameterType.ENUM, values=("low",))},
+            ),
+        }
+    )
+    resolver = ModelResolver([record])
+    polza_view = build_model_view(resolver.resolve(record.model_id, "polza"))
+    vendor_view = build_model_view(resolver.resolve(record.model_id, "vendor"))
+
+    assert set(polza_view.parameters) == {"resolution"}
+    assert set(vendor_view.parameters) == {"quality"}
+    assert polza_view.status == "active" and vendor_view.status == "experimental"
+    assert polza_view.remote_model_id == "synthetic/remote"
+    assert vendor_view.remote_model_id == "vendor/other"
+    # Показанный набор совпадает с реально проверяемым на каждом route.
+    with pytest.raises(InvalidParameterValueError) as excinfo:
+        validate_model_request(
+            resolver.resolve(record.model_id, "polza"), _request(resolution="4K")
+        )
+    assert list(excinfo.value.details["allowed"]) == list(
+        polza_view.parameters["resolution"].values
+    )
+    assert "quality" not in render_model_help(polza_view).split("Parameters:")[1].split("\n\n")[0]
 
 
 def test_saved_job_survives_removed_registry_record_without_resolver() -> None:

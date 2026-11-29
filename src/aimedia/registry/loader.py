@@ -12,8 +12,9 @@
   (baseline D06: `model_id` / `remote_model_id`);
 - один файл содержит ровно один YAML-документ: несколько документов в файле
   отклоняются, потому что одна запись описывает одну логическую модель;
-- `providers.<name>.parameter_overrides` остаются декларативными: слияние с
-  базовой моделью выполняет effective-resolver (C05b), а не загрузчик.
+- `providers.<name>.parameter_overrides` в записях v1 остаются декларативными:
+  слияние с базовой моделью выполняет нормализация `aimedia.registry.compat`, а
+  не загрузчик.
 
 Загрузка полностью offline и не зависит от provider adapter.
 """
@@ -29,6 +30,7 @@ from pydantic import ValidationError as PydanticValidationError
 from yaml.nodes import MappingNode, Node, SequenceNode
 from yaml.tokens import DirectiveToken
 
+from aimedia.registry.compat import parse_v1_record
 from aimedia.registry.errors import (
     DuplicateAliasError,
     DuplicateModelIdError,
@@ -37,12 +39,14 @@ from aimedia.registry.errors import (
     InvalidRegistryFileError,
     UnsafeYamlTagError,
     UnsupportedSchemaVersionError,
+    pydantic_error_details,
 )
 from aimedia.registry.models import ModelRecord
 
-# Версии схемы, которые умеет читать этот загрузчик. Неизвестная версия — явная
-# ошибка, а не попытка «угадать формат» (`06-model-registry.md`, Schema Version).
-SUPPORTED_SCHEMA_VERSIONS: tuple[int, ...] = (1,)
+# Версии схемы, которые умеет читать этот загрузчик. V1 читается через
+# compat-нормализацию в полные bindings v2, V2 — напрямую. Неизвестная версия —
+# явная ошибка, а не попытка «угадать формат» (`06-model-registry.md`, Schema Version).
+SUPPORTED_SCHEMA_VERSIONS: tuple[int, ...] = (1, 2)
 
 # Разрешённые YAML-теги: только скалярные типы и коллекции ядра data-схемы.
 # Явный allowlist отсекает `!!python/...`, `!!omap`, `!!set`, `!!binary` и любые
@@ -182,7 +186,9 @@ def parse_model_record(text: str, *, path: Path | None = None) -> ModelRecord:
     """Разобрать один YAML-документ Registry в типизированную запись модели.
 
     Порядок проверок: директивы → теги → дубликаты ключей → версия схемы →
-    схема Pydantic. Каждая ветка даёт свою типизированную ошибку.
+    строгая схема версии. V1 сначала строго валидируется существующей схемой и
+    нормализуется в полные bindings v2 (`aimedia.registry.compat`), V2 читается
+    напрямую. Каждая ветка даёт свою типизированную ошибку.
     """
     _validate_tags(text, path=path)
     raw = _load_single_document(text, path=path)
@@ -198,24 +204,12 @@ def parse_model_record(text: str, *, path: Path | None = None) -> ModelRecord:
     if version not in SUPPORTED_SCHEMA_VERSIONS:
         raise UnsupportedSchemaVersionError(version, supported=SUPPORTED_SCHEMA_VERSIONS, path=path)
 
+    if version == 1:
+        return parse_v1_record(raw, path=path)
     try:
         return ModelRecord.model_validate(raw)
     except PydanticValidationError as exc:
-        raise InvalidModelRecordError(path=path, errors=_error_details(exc)) from exc
-
-
-def _error_details(exc: PydanticValidationError) -> list[dict[str, Any]]:
-    """Свести ошибки Pydantic к переносимому виду без внутренних объектов."""
-    details: list[dict[str, Any]] = []
-    for error in exc.errors():
-        details.append(
-            {
-                "loc": [str(part) for part in error["loc"]],
-                "msg": error["msg"],
-                "type": error["type"],
-            }
-        )
-    return details
+        raise InvalidModelRecordError(path=path, errors=pydantic_error_details(exc)) from exc
 
 
 def load_model_file(path: Path) -> ModelRecord:

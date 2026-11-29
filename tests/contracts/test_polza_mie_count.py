@@ -42,6 +42,21 @@ def effective():
     return ModelResolver(load_builtin_registry()).resolve(MODEL, "polza")
 
 
+def test_mie_conditional_pairs_follow_explicit_route_not_provider_id() -> None:
+    """MIE-условия (auto только 1K; 1:1 не в 4K) проверяют route, а не provider_id.
+
+    Тот же remote ID на legacy-маршруте без закреплённого MIE upstream не получает
+    MIE-условий — они принадлежат явному fixed-MIE маршруту.
+    """
+    mie = effective()
+    assert mie.api_family == "polza-media-v1" and mie.upstream == "mie"
+    request_2k_auto = request(resolution="2K", aspect_ratio="auto")
+    with pytest.raises(DomainError):
+        validate_model_request(mie, request_2k_auto)
+    legacy_route = mie.model_copy(update={"upstream": None})
+    assert validate_model_request(legacy_route, request_2k_auto).request.resolution == "2K"
+
+
 def submit(req, definition=None):
     calls = []
 

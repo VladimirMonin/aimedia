@@ -40,14 +40,18 @@ Registry и HTTP-транспорта (`httpx` в gateway, `httpcore` в downloa
 Canonical remote `openai/gpt-5.4-image-2`; MIE выбирается только через fixed
 ProviderDto.only=[mie], не model qualifier. Новый запрос передаёт Media
 `input.max_images=1`; больше одного результата отложено прямым решением владельца
-[CN-05](../docs/plans/release-scope.md). Common DTO max 6 не разрешает новый count>1.
+[CN-05](../docs/plans/release-scope.md). Generic «max_images ≤ 6» не является
+границей схемы (M1) и не разрешает новый count>1.
 Старый @mie и неподтверждённые qualifiers отклоняются до HTTP; endpoint неизменен.
 
 Registry объявляет все документированные MIE resolutions/ratios, prompt≤5000 и
 ≤16 входных reference images PNG/JPEG/WebP. Число/размеры/форматы/defaults берутся
 из effective definition; неизвестный max reference bytes не выдумывается.
+Generic «max_images ≤ 6» не является границей схемы (M1): продуктовый cap — один
+результат, model-specific caps берутся из effective `ParameterSpec`.
 Exact-binding conditional check принадлежит registry.validator: auto (включая
-omitted/default auto) только 1K; 1:1 не поддерживается в 4K. OpenAI upstream
+omitted/default auto) только 1K; 1:1 не поддерживается в 4K; само условие
+проверяет явный fixed-MIE route (M1), а не provider_id. OpenAI upstream
 extra ratios/quality/seed не приписываются MIE. Existing input snapshot/archive
 и mapper кодируют реальные проверенные bytes в ImageInputDto.images base64 objects,
 без uploader/storage port или чтения исходника после snapshot.
@@ -59,8 +63,9 @@ References являются inputs, не количеством Jobs/outputs. С
 Job binding/ref/cost не мигрируют; их GET-only sync и generic multi-artifact
 processing сохраняются, но не доказывают новые multi-output submits.
 Статус binding — `active` (W3, решение владельца 2026-11-29; source CLI proofs —
-jobs 193/194): статус ≠ live-claim, provenance/NOT_LIVE_VERIFIED и датированность
-verification остаются отдельной осью.
+jobs 193/194 — это прогоны 2.6, а не MIE; живых генераций MIE не было): статус ≠
+live-claim, provenance/NOT_LIVE_VERIFIED и датированность verification остаются
+отдельной осью.
 Регрессии: test_polza_mie_count.py, test_polza_priced_routing.py и public CLI
 single/all-settings/multiref/legacy snapshot tests.
 
@@ -81,14 +86,17 @@ Registry. Marketing quality Flare не добавляет wire-параметр.
 ## GPT Image 2.6 Sunburst / Flare (Media v1, upstream openai)
 
 Exact remote `openai/gpt-image-2.6-sunburst` и `openai/gpt-image-2.6-flare`;
-маршрут подтверждён живой R0-пробой 29.11.2026 (`aimedia-api-spike-r0`,
+маршрут закреплён явно в binding v2 (`upstream: openai`, не MIE) и подтверждён
+живой R0-пробой 29.11.2026 (`aimedia-api-spike-r0`,
 независимый ревью PASS; evidence `case-P0{1,2,3}.json` + `ledger.json`).
 Mapper добавляет top-level `provider={only:["openai"],allow_fallbacks:false}`
 **без** `max_price` и `async=true`; токенный RUB-тариф не является ценой за
 картинку, MIE price-filter к этим маршрутам не применяется, actual cost — только
 из `usage.cost_rub` ответа (не расчёт по токенам: в P03 расхождение 41≠44).
 `input.quality` — enum модели (auto/low/medium/high/xhigh/max); `low` принят
-пробой **без echo**, применение не доказано. `input.background`
+пробой **без echo**, применение не доказано. Второй глобальный enum quality
+(`basic/medium/high`) удалён (M1): допустимые значения — только effective
+`ParameterSpec` модели. `input.background`
 (auto/transparent/opaque) и 15 `aspect_ratio` — декларации каталога, live не
 пробовались; оба controls опциональны, None — поле не отправляется, server
 default не перезаписывается. Допустимые значения quality/background/aspect_ratio
@@ -113,10 +121,13 @@ billed 41 ≠ counted 44 image-токенов воспроизведена на 
 
 ## Фиксированный финансовый фильтр Media
 
-Для exact remote `qwen/image-2.1`, `google/gemini-3.1-flash-image-preview`,
-`openai/gpt-5.4-image-2`, `openai/gpt-image-2.5-sunburst` и
-`openai/gpt-image-2.5-flare` mapper добавляет **top-level**
-`provider={only:[mie],allow_fallbacks:false,max_price:{image:<integer>}}`.
+Для fixed-MIE route (`upstream=mie` binding v2; records `qwen/image-2.1`,
+`google/gemini-3.1-flash-image-preview`, `openai/gpt-5.4-image-2`,
+`openai/gpt-image-2.5-sunburst`, `openai/gpt-image-2.5-flare`) mapper добавляет
+**top-level** `provider={only:[mie],allow_fallbacks:false,max_price:{image:<integer>}}`.
+Выбор upstream идёт по explicit binding route (M1), а не по растущим спискам
+remote IDs: legacy binding без закреплённого upstream сохраняет прежний automatic
+routing без ProviderDto, произвольный Polza ID не становится MIE-моделью.
 Источник wire-контракта — [MediaRequestDto / ProviderDto](https://polza.ai/docs/api-reference/media/create.md)
 и [Nano guide](https://polza.ai/docs/gaidy/nanobanano-2.md).
 Потолок — `int(effective.pricing.published_max.to_integral_value(rounding=ROUND_CEILING))`
@@ -133,13 +144,14 @@ Unqualified Gemini без provider DTO выбирал бы upstream автома
 Фильтр API **не** гарантирует actual billing, total Job или бюджет 200 RUB:
 фактические usage/cost и unknown reservations учитываются отдельно. Все эти
 binding имеют статус `active` (W3, решение владельца 2026-11-29 по evidence
-jobs 193/194); provenance/NOT_LIVE_VERIFIED остаётся отдельной осью
+jobs 193/194 — прогоны 2.6, а не MIE; живых генераций MIE не было);
+provenance/NOT_LIVE_VERIFIED остаётся отдельной осью
 (статус ≠ live-claim). Регрессии —
 `tests/contracts/test_polza_priced_routing.py`.
 
 ## Documented async submit для fixed bindings
 
-В том же exact-binding условии финансового фильтра для пяти remote IDs выше
+В том же условии fixed-MIE route для records выше (и у route `upstream=openai`)
 `build_media_request` добавляет **top-level JSON boolean `async: true`** до
 проверки окончательных `serialize_media_request` bytes. Single output (`input.max_images=1` для GPT MIE), references и fixed routing не меняются. Caller `provider_options`
 не могут ни выключить, ни переопределить async; generic/synthetic/near-match

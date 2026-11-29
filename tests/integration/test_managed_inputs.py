@@ -95,12 +95,19 @@ def _validate(request: ImageGenerationRequest) -> object:
         model_id="synthetic-copy-model",
         name="Synthetic copy model",
         family="image",
-        status="active",
-        capabilities={"reference_images": CapabilityNode(supported=True, max=4)},
-        inputs={"images": InputLimit(supported=True, max=4, formats=("png", "jpeg", "webp"))},
-        outputs={},
-        parameters={},
-        providers={"polza": ProviderBinding(remote_model_id="synthetic/copy")},
+        providers={
+            "polza": ProviderBinding(
+                remote_model_id="synthetic/copy",
+                api_family="polza-media-v1",
+                status="active",
+                capabilities={"reference_images": CapabilityNode(supported=True, max=4)},
+                inputs={
+                    "images": InputLimit(supported=True, max=4, formats=("png", "jpeg", "webp"))
+                },
+                outputs={},
+                parameters={},
+            )
+        },
     )
     effective = ModelResolver([record]).resolve(record.model_id, "polza")
     validate_model_request(effective, request)

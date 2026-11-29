@@ -189,7 +189,11 @@ class LocalApplication:
         )
         return ImageExecutionSetup(
             ProviderModelBinding(
-                provider_id=effective.provider_id, remote_model_id=effective.remote_model_id
+                provider_id=effective.provider_id,
+                remote_model_id=effective.remote_model_id,
+                # Snapshot route (M1) фиксируется в Job до оплаченного POST.
+                api_family=effective.api_family.value if effective.api_family else None,
+                upstream=effective.upstream.value if effective.upstream else None,
             ),
             gateway,
         )

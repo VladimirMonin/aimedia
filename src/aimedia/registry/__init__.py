@@ -8,6 +8,14 @@
 from __future__ import annotations
 
 from aimedia.registry.builtin import builtin_registry_dir, load_builtin_registry
+from aimedia.registry.compat import (
+    FIXED_MIE_REMOTE_IDS,
+    ParameterOverride,
+    V1ModelRecord,
+    V1ProviderBinding,
+    normalize_v1_record,
+    parse_v1_record,
+)
 from aimedia.registry.errors import (
     DuplicateAliasError,
     DuplicateModelIdError,
@@ -16,6 +24,7 @@ from aimedia.registry.errors import (
     InvalidProviderOverrideError,
     InvalidRegistryFileError,
     ModelNotAvailableOnProviderError,
+    ProviderRequiredError,
     RegistryError,
     UnknownModelError,
     UnsafeYamlTagError,
@@ -39,6 +48,7 @@ from aimedia.registry.loader import (
     registry_files,
 )
 from aimedia.registry.models import (
+    ApiFamily,
     CapabilityNode,
     DocsRef,
     EffectiveModelDefinition,
@@ -46,10 +56,10 @@ from aimedia.registry.models import (
     InputLimit,
     ModelRecord,
     ModelStatus,
-    ParameterOverride,
     ParameterSpec,
     ParameterType,
     ProviderBinding,
+    Upstream,
     Verification,
 )
 from aimedia.registry.resolver import ModelResolver, resolve_model
@@ -68,10 +78,12 @@ from aimedia.registry.views import (
 )
 
 __all__ = [
+    "FIXED_MIE_REMOTE_IDS",
     "MODEL_RESOLVED_EVENT",
     "MODEL_VALIDATION_FAILED_EVENT",
     "REGISTRY_LOADED_EVENT",
     "SUPPORTED_SCHEMA_VERSIONS",
+    "ApiFamily",
     "CapabilityNode",
     "CapabilityView",
     "DocsRef",
@@ -96,12 +108,16 @@ __all__ = [
     "ParameterType",
     "ParameterView",
     "ProviderBinding",
+    "ProviderRequiredError",
     "ProvenanceStatus",
     "ProvenanceView",
     "RegistryError",
     "UnknownModelError",
     "UnsupportedSchemaVersionError",
     "UnsafeYamlTagError",
+    "Upstream",
+    "V1ModelRecord",
+    "V1ProviderBinding",
     "ValidatedModelRequest",
     "Verification",
     "build_model_list",
@@ -114,7 +130,9 @@ __all__ = [
     "log_model_resolved",
     "log_model_validation_failed",
     "log_registry_loaded",
+    "normalize_v1_record",
     "parse_model_record",
+    "parse_v1_record",
     "registry_digest",
     "registry_files",
     "render_model_help",

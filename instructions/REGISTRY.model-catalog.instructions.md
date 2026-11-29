@@ -21,15 +21,39 @@ IO-free и не зависит от Registry; проверяет `tests/architec
 
 - `loader.py` — строгий data-only разбор: разрешены только скалярные теги ядра,
   запрещены `%TAG`/`!!python/...` и дублирующиеся ключи; одна модель — один
-  документ; неизвестная `schema_version` — явная ошибка, а не permissive fallback.
-- `models.py` — неизменяемые DTO (`frozen=True`, `extra="forbid"`).
-- `resolver.py` — alias → canonical ID и построение `EffectiveModelDefinition` как
-  `base model + provider overrides`; override может только **сужать** базу, иначе
-  `InvalidProviderOverrideError`, а не «победа последней».
+  документ; поддерживаются `schema_version` 1 и 2, неизвестная версия — явная
+  ошибка, а не permissive fallback.
+- `models.py` — неизменяемые DTO (`frozen=True`, `extra="forbid"`). Schema v2
+  (M1): запись хранит только identity (`model_id`/`name`/`family`/`aliases`/
+  `docs`), а полное effective описание маршрута — в `providers.<provider_id>`:
+  `remote_model_id`, `api_family`/`upstream`, route-specific status,
+  capabilities/inputs/outputs/parameters, verification, billing-метаданные и
+  pricing. Между bindings не наследуются ограничения и цены.
+- `compat.py` — нормализация записей v1 в полные bindings v2: сначала строгая
+  валидация существующей схемой v1, затем прежние `parameter_overrides` с
+  прежним запретом расширения (`InvalidProviderOverrideError`); offline, файл не
+  изменяется. Route classification явная и замкнутая: пять известных bundled
+  Polza records получают fixed-MIE маршрут (`upstream: mie`) явно, произвольный
+  старый Polza ID не становится MIE-моделью и сохраняет automatic routing
+  (`upstream: null`), неизвестный provider остаётся читаемыми данными без
+  выдуманного adapter (`api_family: null`).
+- `resolver.py` — alias → canonical ID и построение `EffectiveModelDefinition` из
+  identity записи и **полного выбранного binding**; данные другого provider не
+  смешиваются, общий status по случайному binding не вычисляется.
 - `validator.py` — `validate_model_request` проверяет request против уже
-  построенной effective definition и возвращает её же adapter'у.
+  построенной effective definition и возвращает её же adapter'у. MIE-условия
+  GPT-моделей проверяют явный fixed-MIE route (api_family+upstream), а не
+  `provider_id`; допустимые значения `quality` берутся из effective
+  `ParameterSpec` (Media DTO задаёт строку; второй глобальный enum
+  `basic/medium/high` удалён вместе с generic «max_images ≤ 6»).
+  `max_images` участвует в запросе только при объявлении параметра в effective
+  binding; legacy-запись без параметра не получает значение по умолчанию от
+  mapper.
 - `views.py` — публичное представление (`build_model_view`/`build_model_list`/
-  `render_model_help`) для будущих `models show/list` (E09).
+  `render_model_help`) для будущих `models show/list` (E09). `build_model_list`
+  принимает optional `provider_id`: без аргумента допустима только запись с ровно
+  одним binding, несколько bindings требуют явного provider
+  (`ProviderRequiredError`); статус сводки берётся из выбранного binding.
 - `events.py` — безопасные события application-границы.
 - `builtin.py` + `data/` — встроенный каталог как package resource.
 
@@ -62,8 +86,9 @@ Registry v0.1 различает только:
 (release-scope, R04), а не запись в каталоге. Не добавляй это значение, пока не
 появится источник, отличающий «есть в Registry» от «проверена живым вызовом».
 
-**Lifecycle-статус записи (`ModelStatus`) не равен provenance.** Снятие
-`experimental` (волна W3, решение владельца 2026-11-29) — снятие обязательного
+**Lifecycle-статус binding (`ModelStatus`) не равен provenance и route-specific
+(M1): status живёт внутри binding, а общий по записи не вычисляется.**
+Снятие `experimental` (волна W3, решение владельца 2026-11-29) — снятие обязательного
 флага `--allow-experimental`, а не заявление live-поддержки. Утверждения о живой
 проверке допустимы только по словарю evidence плана (`DOCUMENTED` /
 `OFFLINE_TESTED` / `LIVE_VERIFIED`) **с указанием проверенных случаев**;
