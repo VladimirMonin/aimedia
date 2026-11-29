@@ -135,3 +135,29 @@ smoke T2 остаётся отдельной будущей задачей). Evi
 Итоговый бюджет итерации: 5 из 20 POST (R0 3 + smoke 2), суммарный actual
 cost **13.95644290 RUB** (8.15912772 + 2.35299542 + 3.44431976), unknown-cost
 попыток 0, остаток 15 POST; USD-потолок не затронут.
+
+## 8. Гиф-проба (F1-GIF, 2026-11-29, решение владельца)
+
+Выполнена досрочно по слову владельца (план ставил её после installed-smoke); спайк-лейн,
+2 POST. Evidence: `aimedia-api-spike-r0/evidence/case-G{1,2}.json`, `G2-image-1.gif`.
+
+| Case | Вход | Итог | cost_rub |
+|---|---|---|---|
+| G1 Sunburst + reference | animation=true, output_format=gif, quality=low | submit 200 accepted → terminal failed: BAD_REQUEST «Для анимированного GIF недоступен параметр images» | unknown (не ноль) |
+| G2 Sunburst text-only | animation=true, output_format=gif, quality=low | completed; настоящий анимированный GIF | 4.16168064 |
+
+- **Гифка живьём подтверждена для 2.6 text-to-image у Polza**: GIF 512×512,
+  is_animated=true, **9 кадров × 200 мс**, loop=0 (бесконечный), пиксели кадров
+  различаются, Pillow-декодирование OK, 873856 байт. Наблюдённые дефолты кадров
+  совпадают с родными дефолтами OpenAI Image API; управление кадрами через Polza
+  не заявлено и не пробовалось — считать неизвестным.
+- **Гифка + reference запрещена сервером Media v1**: payload принят на submit,
+  отказ приходит терминальным BAD_REQUEST — ограничение провайдера, не дефект
+  интеграции; срез F1-GIF строится как text-to-image native-bytes без референсов.
+- Стоимость: 4.16 ₽ против ~2.35 ₽ у статичных t2i quality=low — анимация дороже;
+  точный тариф кадро-генерации из одного случая не выводится.
+- OpenRouter для 2.6 GIF не объявляет (PNG/JPEG/WebP по проверке плана) — гифки на
+  этом маршруте полза-эксклюзивны.
+- Бюджет после пробы: probe-lane 5 из 18 POST + 2 CLI-POST = **7 из 20 итерации,
+  остаток 13**; известные суммы 12.32080836 (probe) + 5.79931518 (CLI) = 18.12012354
+  RUB; G1 cost unknown; USD-потолок не затронут.
