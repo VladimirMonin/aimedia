@@ -23,6 +23,8 @@ from types import TracebackType
 from typing import Any, TextIO
 from urllib.parse import unquote_plus
 
+from aimedia.usage_metrics import INT_METRIC_KEYS as _INT_METRIC_KEYS
+
 REDACTED = "[REDACTED]"
 
 # Части имён полей, значения которых не попадают в диагностику ни при каких
@@ -42,10 +44,12 @@ SENSITIVE_KEY_PARTS: tuple[str, ...] = (
 
 # Узкое исключение для проверенных числовых метрик usage: точное имя счётчика
 # и строго `int` (не bool/str) проходят редакцию, потому что целочисленный
-# счётчик не может нести credential. Это НЕ blanket-разрешение любых полей со
-# словом `token`: `api_token`/`access_token` и строковое значение под именем
+# счётчик не может нести credential. Владелец перечня имён — `usage_metrics`
+# (pure-политика метрик); этот seam остаётся исключением диагностики, а не
+# владельцем политики. Это НЕ blanket-разрешение любых полей со словом
+# `token`: `api_token`/`access_token` и строковое значение под именем
 # `input_tokens` по-прежнему редактируются.
-USAGE_METRIC_KEYS: tuple[str, ...] = ("input_tokens", "output_tokens", "total_tokens")
+USAGE_METRIC_KEYS: tuple[str, ...] = _INT_METRIC_KEYS
 
 # Дополнительные имена query-/fragment-параметров, встречающиеся в signed URL
 # (AWS S3/CloudFront, Google Cloud Storage, Azure SAS, OAuth). Совпадение для

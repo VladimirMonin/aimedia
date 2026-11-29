@@ -25,6 +25,7 @@ from aimedia.domain.job import Job
 from aimedia.domain.refs import ProviderModelBinding
 from aimedia.domain.requests import ImageGenerationRequest
 from aimedia.domain.state import JobStatus
+from aimedia.presentation import public_job_view
 from aimedia.providers.polza.download import PolzaArtifactDownloader
 from aimedia.providers.polza.gateway import PolzaProviderGateway
 from aimedia.registry.builtin import load_builtin_registry
@@ -94,8 +95,9 @@ class LocalApplication:
         job = self.history().get(job_id)
         if job is None:
             raise InvalidParameterValueError("Job не найден")
-        data = job.model_dump(mode="json")
-        # User-facing absolute locators allow opening copies after source deletion.
+        # Одна публичная проекция Job (presentation), плюс разрешённые
+        # пользовательские file locators: их выдает только `jobs show`.
+        data = public_job_view(job)
         data["managed_inputs"] = [
             {"position": ref.position, "path": str(self.inputs.resolve_path(ref))}
             for ref in job.inputs

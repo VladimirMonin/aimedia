@@ -29,6 +29,7 @@ from aimedia.domain.job import Job, JobRelation
 from aimedia.domain.refs import ModelRef, ProviderRef
 from aimedia.domain.requests import FinalFormat, ImageGenerationRequest
 from aimedia.domain.state import JobStatus
+from aimedia.presentation import PublicDocument, public_error_view, public_job_view
 from aimedia.registry.views import build_model_list, build_model_view, render_model_help
 
 image_app = typer.Typer(help="Генерация изображений", no_args_is_help=True)
@@ -50,12 +51,14 @@ def result(ctx: typer.Context, data: object) -> None:
 
 def job_result(ctx: typer.Context, job: Job) -> None:
     ctx.obj["emitted"] = True
-    error = job.error.model_dump(mode="json") if job.error else None
+    error = public_error_view(job.error) if job.error else None
     emit(
-        {
-            "job": job.model_dump(mode="json"),
-            "retry_of": job.relation.parent_job_id if job.relation else None,
-        },
+        PublicDocument(
+            {
+                "job": public_job_view(job),
+                "retry_of": job.relation.parent_job_id if job.relation else None,
+            }
+        ),
         as_json=ctx.obj["as_json"],
         ok=error is None,
         error=error,
@@ -232,12 +235,14 @@ def image_batch(
     jobs = asyncio.run(run())
     failed = sum(job.status is not JobStatus.COMPLETED for job in jobs)
     emit(
-        {
-            "total": len(jobs),
-            "completed": len(jobs) - failed,
-            "failed": failed,
-            "jobs": [job.model_dump(mode="json") for job in jobs],
-        },
+        PublicDocument(
+            {
+                "total": len(jobs),
+                "completed": len(jobs) - failed,
+                "failed": failed,
+                "jobs": [public_job_view(job) for job in jobs],
+            }
+        ),
         as_json=ctx.obj["as_json"],
         ok=not failed,
     )
@@ -255,7 +260,7 @@ def jobs_recent(
     result(
         ctx,
         [
-            job.model_dump(mode="json")
+            public_job_view(job)
             for job in local(ctx)
             .history()
             .list_recent(limit=limit, statuses=[status] if status else None)
@@ -277,10 +282,7 @@ def jobs_search(
 ) -> None:
     result(
         ctx,
-        [
-            job.model_dump(mode="json")
-            for job in local(ctx).search(query, limit=limit, status=status)
-        ],
+        [public_job_view(job) for job in local(ctx).search(query, limit=limit, status=status)],
     )
 
 
@@ -374,10 +376,10 @@ def jobs_sync(
     failure = next((attempt.error for attempt in synced if attempt.error is not None), None)
     ctx.obj["emitted"] = True
     emit(
-        [attempt.job.model_dump(mode="json") for attempt in synced],
+        [public_job_view(attempt.job) for attempt in synced],
         as_json=ctx.obj["as_json"],
         ok=failure is None,
-        error=failure.model_dump(mode="json") if failure else None,
+        error=public_error_view(failure) if failure else None,
     )
     if failure:
         raise typer.Exit(job_exit(failure.code))

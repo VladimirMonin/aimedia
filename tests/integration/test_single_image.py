@@ -1205,3 +1205,52 @@ def test_safe_http_diagnostics_persist_failed_job_and_reopen(tmp_path, stage):
         assert PeeweeJobRepository(reopened).get(failed.id).error == failed.error
     finally:
         reopened.close()
+
+
+def test_usage_metrics_survive_download_failure_and_reopen(tmp_path):
+    """Карточка L1: безопасные счётчики подтверждены до download и не теряются."""
+    rig, manager = make_rig(tmp_path, Provider(asynchronous=True))
+    rig.provider.result = rig.provider.result.model_copy(
+        update={
+            "usage": Usage(
+                input_tokens=17,
+                output_tokens=0,
+                raw={
+                    "input_tokens": 17,
+                    "output_tokens": 0,
+                    "reasoning_tokens": 7,
+                    "cost_rub": Decimal("4.800"),
+                    "api_token": CANARY,
+                    "access_token": CANARY,
+                    "body": CANARY,
+                    "nested": {"x": CANARY},
+                },
+            ),
+        }
+    )
+
+    async def broken(locator):
+        raise RuntimeError(CANARY)
+
+    rig.downloader = broken
+    try:
+        failed = asyncio.run(rig.run())
+        assert failed.status is JobStatus.FAILED
+        # Billing до файлов: подтверждённые usage/cost уже сохранены, цена не ноль.
+        assert failed.usage.input_tokens == 17 and failed.usage.output_tokens == 0
+        assert failed.usage.raw["reasoning_tokens"] == 7
+        assert failed.usage.raw["cost_rub"] == "4.800"
+        assert failed.cost.amount == Decimal("4.800")
+        assert "api_token" not in failed.usage.raw and "body" not in failed.usage.raw
+        assert rig.provider.submit_count == 1 and rig.provider.cancel_count == 0
+        assert CANARY not in failed.model_dump_json() + rig.logs.getvalue()
+    finally:
+        manager.close()
+    with open_database(rig.root / "database.sqlite3") as reopened:
+        persisted = PeeweeJobRepository(reopened).get(failed.id)
+        assert persisted is not None
+        assert persisted.usage == failed.usage
+        assert type(persisted.usage.raw["reasoning_tokens"]) is int
+        assert persisted.usage.raw["reasoning_tokens"] == 7
+        assert persisted.cost == failed.cost
+    assert CANARY.encode() not in (rig.root / "database.sqlite3").read_bytes()

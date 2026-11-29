@@ -22,6 +22,7 @@ from typer.exceptions import Abort
 from aimedia.application.single_image import ImageHistoryError
 from aimedia.domain.errors import DomainError, ProviderError
 from aimedia.logging import finish_active, redact
+from aimedia.presentation import PublicDocument
 from aimedia.registry.errors import RegistryError
 from aimedia.storage.errors import StorageError
 
@@ -106,6 +107,19 @@ def _json_requested(args: Sequence[str]) -> bool:
     return False
 
 
+def _publicly_projected(data: object) -> bool:
+    """Данные уже спроецированы функциями `aimedia.presentation`.
+
+    Это не флаг для произвольного словаря: маркер ставит только presentation,
+    и повторная blanket-редакция уже построенного публичного Job не должна
+    разрушать проверенные числовые счётчики (карточка L1). Прочие потребители
+    `emit` — config, models, help, costs, общие ошибки — остаются под редакцией.
+    """
+    if isinstance(data, PublicDocument):
+        return True
+    return isinstance(data, list) and all(isinstance(item, PublicDocument) for item in data)
+
+
 def emit(
     data: object = None,
     *,
@@ -118,16 +132,25 @@ def emit(
         payload["data"] = data
     if error is not None:
         payload["error"] = error
+    public = _publicly_projected(data)
     if as_json:
-        typer.echo(json.dumps(redact(payload), ensure_ascii=False, default=str))
+        typer.echo(
+            json.dumps(payload if public else redact(payload), ensure_ascii=False, default=str)
+        )
     elif error is not None:
         typer.echo(str(error["message"]), err=True)
         if data is not None:
-            typer.echo(json.dumps(redact(data), ensure_ascii=False, indent=2, default=str))
+            typer.echo(
+                json.dumps(
+                    data if public else redact(data), ensure_ascii=False, indent=2, default=str
+                )
+            )
     elif isinstance(data, str):
         typer.echo(data)
     else:
-        typer.echo(json.dumps(redact(data), ensure_ascii=False, indent=2, default=str))
+        typer.echo(
+            json.dumps(data if public else redact(data), ensure_ascii=False, indent=2, default=str)
+        )
 
 
 def job_exit(code: str) -> int:

@@ -10,6 +10,7 @@ import json
 import subprocess
 import sys
 from contextlib import contextmanager
+from datetime import UTC, datetime
 from pathlib import Path
 
 import httpx
@@ -21,6 +22,11 @@ from typer.testing import CliRunner
 
 import aimedia.bootstrap as bootstrap
 from aimedia.cli.app import app
+from aimedia.domain.costs import Usage
+from aimedia.domain.inputs import CompiledPrompt
+from aimedia.domain.job import Job
+from aimedia.domain.refs import ModelRef, ProviderRef
+from aimedia.domain.requests import ImageGenerationRequest, JobKind
 from aimedia.storage.database import DatabaseManager
 from aimedia.storage.repository import PeeweeJobRepository
 
@@ -1326,3 +1332,180 @@ def test_gpt25_background_rejected_before_http(tmp_path, offline_cli):
     )["data"]["job"]
     assert job["status"] == "failed" and job["cost"] is None
     assert not server.calls
+
+
+# --- Карточка L1: типобезопасная публичная проекция и сохранение usage ---
+
+
+def test_usage_counters_reasoning_and_credentials_in_show_recent_search(tmp_path, offline_cli):
+    """Real generate → restart → show/recent/search: счётчики числами, secret нет.
+
+    input=17, output=0 (известный ноль), total неизвестен, reasoning=7; рядом
+    синтетические credentials в том же usage-объекте ответа. POST ровно один.
+    """
+    runner, server, _ = offline_cli
+    server.usage_extras = {
+        "input_tokens": 17,
+        "output_tokens": 0,
+        "reasoning_tokens": 7,
+        "cached_tokens": 2,
+        "api_token": CANARY,
+        "access_token": CANARY,
+    }
+    generated = invoke(
+        runner,
+        [
+            "image",
+            "generate",
+            "--model",
+            MODEL,
+            "--allow-experimental",
+            "--prompt",
+            "robot",
+            "--poll-interval",
+            "0.01",
+        ],
+    )["data"]["job"]
+    usage = generated["usage"]
+    assert type(usage["input_tokens"]) is int and usage["input_tokens"] == 17
+    assert type(usage["output_tokens"]) is int and usage["output_tokens"] == 0
+    assert usage["total_tokens"] is None
+    assert type(usage["raw"]["reasoning_tokens"]) is int and usage["raw"]["reasoning_tokens"] == 7
+    assert type(usage["raw"]["cached_tokens"]) is int and usage["raw"]["cached_tokens"] == 2
+    assert "api_token" not in usage["raw"] and "access_token" not in usage["raw"]
+    assert "[REDACTED]" not in json.dumps(usage)
+    assert sum(method == "POST" for method, _ in server.calls) == 1
+
+    shown = subprocess_cli(tmp_path, ["jobs", "show", str(generated["id"])])
+    assert type(shown["usage"]["input_tokens"]) is int and shown["usage"]["input_tokens"] == 17
+    assert type(shown["usage"]["output_tokens"]) is int and shown["usage"]["output_tokens"] == 0
+    assert shown["usage"]["total_tokens"] is None
+    assert shown["usage"]["raw"]["reasoning_tokens"] == 7
+    assert "api_token" not in shown["usage"]["raw"]
+
+    recent = subprocess_cli(tmp_path, ["jobs", "recent"])[0]
+    assert type(recent["usage"]["input_tokens"]) is int
+    assert recent["usage"]["raw"]["reasoning_tokens"] == 7
+
+    found = subprocess_cli(tmp_path, ["jobs", "search", "robot"])[0]
+    assert type(found["usage"]["output_tokens"]) is int and found["usage"]["output_tokens"] == 0
+    assert found["usage"]["total_tokens"] is None
+    assert CANARY.encode() not in (tmp_path / "data" / "database.sqlite3").read_bytes()
+
+
+def test_batch_retry_and_sync_paths_keep_typed_usage_numbers(tmp_path, offline_cli):
+    """Ни один путь выдачи Job не возвращает [REDACTED] вместо типизированного числа.
+
+    Два различимых Job (generate и batch), затем retry как новый Job и sync
+    завершённого Job без POST.
+    """
+    runner, server, _ = offline_cli
+    server.usage_extras = {
+        "input_tokens": 17,
+        "output_tokens": 3,
+        "total_tokens": 20,
+        "reasoning_tokens": 7,
+    }
+    first = invoke(
+        runner,
+        [
+            "image",
+            "generate",
+            "--model",
+            MODEL,
+            "--allow-experimental",
+            "--prompt",
+            "robot",
+            "--poll-interval",
+            "0.01",
+        ],
+    )["data"]["job"]
+
+    batch_file = tmp_path / "b.md"
+    batch_file.write_text("robot", encoding="utf-8")
+    batched = invoke(
+        runner,
+        [
+            "image",
+            "batch",
+            "--model",
+            MODEL,
+            "--allow-experimental",
+            str(batch_file),
+            "--poll-interval",
+            "0.01",
+        ],
+    )["data"]
+    assert batched["failed"] == 0 and batched["total"] == 1
+    for job in (first, *batched["jobs"]):
+        assert type(job["usage"]["input_tokens"]) is int and job["usage"]["input_tokens"] == 17
+        assert type(job["usage"]["raw"]["reasoning_tokens"]) is int
+        assert "[REDACTED]" not in json.dumps(job["usage"])
+    assert batched["jobs"][0]["id"] != first["id"]
+
+    retried = invoke(runner, ["jobs", "retry", str(first["id"]), "--allow-experimental"])["data"][
+        "job"
+    ]
+    assert retried["id"] != first["id"]
+    assert type(retried["usage"]["input_tokens"]) is int and retried["usage"]["input_tokens"] == 17
+    assert "[REDACTED]" not in json.dumps(retried["usage"])
+
+    posts_before = sum(method == "POST" for method, _ in server.calls)
+    synced = invoke(runner, ["jobs", "sync", str(first["id"])])["data"]
+    assert type(synced[0]["usage"]["input_tokens"]) is int
+    assert type(synced[0]["usage"]["raw"]["reasoning_tokens"]) is int
+    assert "[REDACTED]" not in json.dumps(synced[0]["usage"])
+    assert sum(method == "POST" for method, _ in server.calls) == posts_before
+
+
+def test_legacy_decimal_metric_round_trip_and_neighbor_credential(tmp_path, offline_cli):
+    """Legacy decimal-строка метрики выходит точной формой; соседний secret — нет.
+
+    Узкий consumer regression: готовый Job вставлен в SQLite вручную, затем
+    прочитан публичной проекцией через другой процесс (`jobs show`).
+    """
+    legacy_canary = "legacy_usage_canary_not_a_real_key"
+    data_dir = tmp_path / "data"
+    data_dir.mkdir(parents=True, exist_ok=True)
+    manager = DatabaseManager(data_dir / "database.sqlite3")
+    manager.open()
+    try:
+        repository = PeeweeJobRepository(manager)
+        saved = repository.save(
+            Job(
+                kind=JobKind.IMAGE_GENERATE,
+                provider=ProviderRef(id="polza"),
+                model=ModelRef(id="synthetic-image"),
+                request=ImageGenerationRequest(
+                    provider=ProviderRef(id="polza"),
+                    model=ModelRef(id="synthetic-image"),
+                    prompt=CompiledPrompt(text="robot", source_count=1),
+                    images=[],
+                ),
+                created_at=datetime.now(UTC),
+                usage=Usage(
+                    input_tokens=17,
+                    output_tokens=0,
+                    raw={
+                        "cost_rub": "2.35299542",
+                        "cost": "2.35299542",
+                        "api_token": legacy_canary,
+                    },
+                ),
+            )
+        )
+        legacy_id = saved.id
+        assert legacy_id is not None
+    finally:
+        manager.close()
+
+    shown = subprocess_cli(tmp_path, ["jobs", "show", str(legacy_id)])
+    raw = shown["usage"]["raw"]
+    # Точная строковая форма без float, только для перечисленных decimal-метрик.
+    assert raw["cost_rub"] == "2.35299542" and type(raw["cost_rub"]) is str
+    assert raw["cost"] == "2.35299542" and type(raw["cost"]) is str
+    assert "api_token" not in raw
+    assert legacy_canary not in json.dumps(shown)
+    # Обычные token counts остаются int/null.
+    assert type(shown["usage"]["input_tokens"]) is int and shown["usage"]["input_tokens"] == 17
+    assert shown["usage"]["total_tokens"] is None

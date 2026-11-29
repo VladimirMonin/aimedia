@@ -350,3 +350,33 @@ def test_decode_media_json_preserves_json_null() -> None:
     with pytest.raises(ProviderError) as excinfo:
         normalize_media_result(decode_media_json("null"))
     assert excinfo.value.error.details == {"reason": "response_not_object"}
+
+
+def test_reasoning_and_cached_counters_stay_exact_ints_in_raw() -> None:
+    """Согласованные L1 метрики reasoning/cached сохраняются в raw точными int.
+
+    Ожидания записаны явными значениями fixture, а не вызовом того же helper-а.
+    """
+    usage = {
+        "input_tokens": 17,
+        "output_tokens": 0,
+        "reasoning_tokens": 7,
+        "cached_tokens": 0,
+        "cost_rub": "2.35299542",
+        "cost": "2.35299542",
+        "output_units": 1,
+    }
+    result = normalize_media_result(_payload(usage))
+    normalized = result.usage
+    assert normalized is not None
+    assert type(normalized.raw["input_tokens"]) is int and normalized.raw["input_tokens"] == 17
+    assert (
+        type(normalized.raw["reasoning_tokens"]) is int and normalized.raw["reasoning_tokens"] == 7
+    )
+    assert type(normalized.raw["cached_tokens"]) is int and normalized.raw["cached_tokens"] == 0
+    # Decimal-строка остаётся точной строкой, без float.
+    assert normalized.raw["cost_rub"] == "2.35299542"
+    assert result.cost == Cost(amount=Decimal("2.35299542"), currency="RUB")
+    # Известный ноль и отсутствующее счётчик не подменяют друг друга.
+    assert normalized.output_tokens == 0 and type(normalized.output_tokens) is int
+    assert normalized.total_tokens is None

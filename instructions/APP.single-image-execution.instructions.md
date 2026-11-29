@@ -41,10 +41,15 @@ Use case нового Job подключён к публичному CLI; batch/
   остаётся `None`. Billing находится в `Job.usage`/`Job.cost`, как хранит существующий
   repository; `JobResult` содержит локальные artifacts и безопасные metadata.
 - `RemoteArtifact` locator, signed URL, base64 и provider text остаются только в
-  памяти downloader callback. Для истории `redact` переиспользуется перед узким
-  snapshot: raw usage сохраняет числовые/boolean/null метрики с machine keys;
-  Decimal raw канонизируется JSON-строкой. Произвольные strings/containers
-  отбрасываются; metadata сохраняет только числовые timestamps/warning_count.
+  памяти downloader callback. Для истории raw usage проходит единую политику
+  `aimedia.usage_metrics` до узкого snapshot: известные счётчики
+  (input/output/total/reasoning/cached) — строго int, `cost`/`cost_rub` — конечный
+  Decimal или decimal-строка точной формы, уже разрешённые плоские безопасные
+  числовые значения/null с machine-именем сохраняются; non-finite float,
+  произвольные строки, nested bodies и credential-подобные имена не сохраняются.
+  Decimal raw канонизируется JSON-строкой (round-trip старых Job). `redact`
+  переиспользуется для provider_metadata: metadata сохраняет только числовые
+  timestamps/warning_count.
   Resolved remote model ID хранится отдельным typed полем Job, не из raw metadata.
   Ошибка сохраняет проверенный внутренний код/retryable и фиксированное сообщение.
   `_safe_error` переносит только `details.http_status` со strict `int` 100–599

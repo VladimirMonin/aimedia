@@ -10,9 +10,18 @@ from __future__ import annotations
 import io
 import json
 import logging
+from datetime import UTC, datetime
+from decimal import Decimal
 
 import pytest
 
+from aimedia.cli.runtime import emit
+from aimedia.domain.costs import Usage
+from aimedia.domain.errors import JobError
+from aimedia.domain.inputs import CompiledPrompt
+from aimedia.domain.job import Job
+from aimedia.domain.refs import ModelRef, ProviderRef
+from aimedia.domain.requests import ImageGenerationRequest, JobKind
 from aimedia.logging import (
     REDACTED,
     EventLogger,
@@ -24,6 +33,13 @@ from aimedia.logging import (
     redact,
     redact_text,
 )
+from aimedia.presentation import (
+    PublicDocument,
+    public_error_view,
+    public_job_view,
+    public_usage_view,
+)
+from aimedia.usage_metrics import sanitize_usage_metrics
 
 # Намеренный тестовый «секрет». Значение синтетическое и не является реальным
 # ключом; оно служит только целью редакции.
@@ -439,3 +455,195 @@ def test_stdlib_percent_encoded_signed_url_redacted_without_secrets() -> None:
     logging.getLogger("aimedia.test.url.encoded").error("provider url: %s", encoded_url)
     written = stream.getvalue()
     assert "unknown-signature" not in written
+
+
+# --- Карточка L1: политика usage_metrics и публичная проекция ---
+
+
+def test_reasoning_and_cached_int_counters_pass_narrow_seam() -> None:
+    """reasoning/cached входят в точный перечень; соседние credentials — нет."""
+    value = {
+        "reasoning_tokens": 7,
+        "cached_tokens": 0,
+        "api_token": "sk-not-a-real-key",
+        "access_token": "sk-not-a-real-key",
+        "api_key": "sk-not-a-real-key",
+        "reasoning_tokens_str": "sk-not-a-real-key",
+    }
+    result = redact(value)
+    assert result["reasoning_tokens"] == 7 and type(result["reasoning_tokens"]) is int
+    assert result["cached_tokens"] == 0 and type(result["cached_tokens"]) is int
+    assert result["api_token"] == REDACTED
+    assert result["access_token"] == REDACTED
+    assert result["api_key"] == REDACTED
+    assert result["reasoning_tokens_str"] == REDACTED
+
+
+def test_non_int_metric_values_do_not_pass_seam() -> None:
+    """Строка/bool/float под известным именем счётчика — не проверенная метрика."""
+    value = {"reasoning_tokens": "7", "cached_tokens": True, "input_tokens": 1.5}
+    result = redact(value)
+    assert result["reasoning_tokens"] == REDACTED
+    assert result["cached_tokens"] == REDACTED
+    assert result["input_tokens"] == REDACTED
+
+
+def test_sanitize_keeps_known_counters_and_drops_unsafe_neighbors() -> None:
+    raw = {
+        "input_tokens": 17,
+        "output_tokens": 0,
+        "total_tokens": None,
+        "reasoning_tokens": 7,
+        "cached_tokens": 0,
+        "api_token": 123456,
+        "access_token": "sk-not-a-real-key",
+        "weird_tokens": 5,
+        "body": "opaque-provider-body",
+        "nested": {"input_tokens": 1},
+        "Base64": "not-a-lowercase-machine-key",
+    }
+    assert sanitize_usage_metrics(raw) == {
+        "input_tokens": 17,
+        "output_tokens": 0,
+        "total_tokens": None,
+        "reasoning_tokens": 7,
+        "cached_tokens": 0,
+    }
+
+
+def test_sanitize_rejects_non_finite_and_malformed_metric_values() -> None:
+    raw = {
+        "ratio": float("inf"),
+        "progress": float("nan"),
+        "reasoning_tokens": "7",
+        "cached_tokens": True,
+        "input_tokens": 1.5,
+        "cost_rub": "nan",
+        "cost": "Infinity",
+        "plain_text": "not-a-number",
+    }
+    assert sanitize_usage_metrics(raw) == {}
+
+
+def test_sanitize_preserves_flat_safe_numerics_and_null() -> None:
+    raw = {
+        "images": 2,
+        "output_units": 1,
+        "warning_count": 0,
+        "prepared": True,
+        "empty": None,
+        "amount": Decimal("2.5"),
+    }
+    assert sanitize_usage_metrics(raw) == raw
+
+
+def test_sanitize_keeps_legacy_decimal_string_in_exact_form() -> None:
+    """Decimal-строка допустима только для явно перечисленных decimal-метрик."""
+    raw = {
+        "cost": "2.35299542",
+        "cost_rub": "1E+3",
+        "api_token": "2.35299542",
+        "images_text": "2.35299542",
+    }
+    safe = sanitize_usage_metrics(raw)
+    assert safe == {"cost": "2.35299542", "cost_rub": "1E+3"}
+    assert type(safe["cost"]) is str and type(safe["cost_rub"]) is str
+
+
+def test_public_usage_view_keeps_zero_null_and_reasoning_distinct() -> None:
+    usage = Usage(
+        input_tokens=17,
+        output_tokens=0,
+        raw={
+            "input_tokens": 17,
+            "output_tokens": 0,
+            "reasoning_tokens": 7,
+            "cached_tokens": None,
+            "api_token": CANARY_SECRET,
+        },
+    )
+    view = public_usage_view(usage)
+    assert view is not None
+    assert view["input_tokens"] == 17 and type(view["input_tokens"]) is int
+    assert view["output_tokens"] == 0 and type(view["output_tokens"]) is int
+    # Неизвестное значение (null) не подменяется нулём и наоборот.
+    assert view["total_tokens"] is None
+    assert view["raw"]["reasoning_tokens"] == 7 and type(view["raw"]["reasoning_tokens"]) is int
+    assert view["raw"]["cached_tokens"] is None
+    assert "api_token" not in view["raw"]
+
+
+def test_public_usage_view_preserves_legacy_decimal_without_float() -> None:
+    """Legacy decimal-метрика выходит точной строковой формой, сосед — не выходит."""
+    usage = Usage(raw={"cost": "2.35299542", "cost_rub": "2.35299542", "api_key": CANARY_SECRET})
+    view = public_usage_view(usage)
+    assert view is not None
+    assert view["raw"] == {"cost": "2.35299542", "cost_rub": "2.35299542"}
+    assert type(view["raw"]["cost_rub"]) is str
+
+
+def test_public_usage_view_of_none_stays_none() -> None:
+    assert public_usage_view(None) is None
+
+
+def test_public_error_view_redacts_credential_keys_and_signed_urls() -> None:
+    error = JobError(
+        code="PROVIDER_ERROR",
+        message=f"failed for {_SIGNED_URL}",
+        details={"api_key": CANARY_SECRET, "http_status": 503},
+    )
+    view = public_error_view(error)
+    serialized = json.dumps(view, ensure_ascii=False)
+    assert view["details"]["api_key"] == REDACTED
+    assert view["details"]["http_status"] == 503
+    assert "unknown-password" not in serialized
+    assert "unknown-signature" not in serialized
+
+
+def test_public_job_view_projects_usage_and_keeps_prompt_visible() -> None:
+    job = Job(
+        kind=JobKind.IMAGE_GENERATE,
+        provider=ProviderRef(id="polza"),
+        model=ModelRef(id="synthetic-image"),
+        request=ImageGenerationRequest(
+            provider=ProviderRef(id="polza"),
+            model=ModelRef(id="synthetic-image"),
+            prompt=CompiledPrompt(text="draw a cat", source_count=1),
+            images=[],
+        ),
+        created_at=datetime(2026, 10, 3, tzinfo=UTC),
+        usage=Usage(
+            input_tokens=17,
+            output_tokens=0,
+            raw={"reasoning_tokens": 7, "api_token": CANARY_SECRET},
+        ),
+    )
+    view = public_job_view(job)
+    assert isinstance(view, PublicDocument)
+    assert view["usage"]["input_tokens"] == 17 and type(view["usage"]["input_tokens"]) is int
+    assert view["usage"]["raw"]["reasoning_tokens"] == 7
+    assert "api_token" not in view["usage"]["raw"]
+    # Сознательно сохранённый пользовательский prompt остаётся функцией show.
+    assert view["request"]["prompt"]["text"] == "draw a cat"
+    assert view["status"] == "created"
+
+
+def test_emit_keeps_blanket_redaction_for_plain_containers(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Маркер не duck-typed: plain dict/список остаются под blanket-редакцией.
+
+    `PublicDocument` ставит только `aimedia.presentation`; произвольный словарь
+    или список словарей не получает blanket-разрешения token-полей и проходит
+    ту же редакцию, что и раньше (карточка L1).
+    """
+    emit({"api_token": CANARY_SECRET, "input_tokens_str": 25, "note": "keep"}, as_json=True)
+    first = json.loads(capsys.readouterr().out)
+    emit([{"api_token": CANARY_SECRET, "bearer": CANARY_SECRET}], as_json=True)
+    second = json.loads(capsys.readouterr().out)
+    assert first["data"]["api_token"] == REDACTED
+    assert first["data"]["input_tokens_str"] == REDACTED
+    assert first["data"]["note"] == "keep"
+    assert second["data"][0]["api_token"] == REDACTED
+    assert second["data"][0]["bearer"] == REDACTED
+    assert CANARY_SECRET not in capsys.readouterr().out

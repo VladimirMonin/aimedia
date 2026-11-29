@@ -9,7 +9,6 @@ import time
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from decimal import Decimal
 from pathlib import Path
 
 from aimedia.application.artifact_finalization import (
@@ -35,6 +34,7 @@ from aimedia.domain.refs import ProviderJobState, ProviderModelBinding
 from aimedia.domain.requests import ImageGenerationRequest
 from aimedia.domain.state import JobStatus, ensure_transition
 from aimedia.logging import EventLogger, redact
+from aimedia.usage_metrics import sanitize_usage_metrics
 
 # Remote model identity only: a bounded ASCII ID with an optional route qualifier,
 # never a URL. Logical IDs and opaque remote job IDs keep their own boundaries.
@@ -561,21 +561,14 @@ def _safe_error(error: JobError, message: str) -> JobError:
 
 
 def _with_result(job: Job, result: ProviderResult) -> Job:
-    # Numeric billing extension fields survive; arbitrary strings/containers may
-    # contain bodies, base64 or credentials and are intentionally not persisted.
     usage = result.usage
     if usage is not None:
-        raw = redact(usage.raw)
+        # Единая политика метрик (карточка L1): известные счётчики строго int,
+        # дробные метрики — конечный Decimal/строка точной формы, credential-
+        # подобные имена и nested bodies не сохраняются; non-finite float
+        # отвергается. Величины сохраняются до download/conversion.
         usage = Usage.model_validate(
-            {
-                **usage.model_dump(),
-                "raw": {
-                    key: value
-                    for key, value in raw.items()
-                    if re.fullmatch(r"[a-z][a-z0-9_]{0,63}", key)
-                    and (value is None or type(value) in (int, float, bool, Decimal))
-                },
-            }
+            {**usage.model_dump(), "raw": sanitize_usage_metrics(usage.raw)}
         )
         # Match the existing repository's JSON snapshot representation of raw
         # Decimal metrics; actual Cost remains typed Decimal at the top level.

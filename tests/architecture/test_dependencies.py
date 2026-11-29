@@ -49,6 +49,7 @@ FORBIDDEN_INTERNAL_ROOTS: frozenset[str] = frozenset(
         "aimedia.config",
         "aimedia.logging",
         "aimedia.paths",
+        "aimedia.presentation",
         "aimedia.processing",
         "aimedia.providers",
         "aimedia.registry",
@@ -222,6 +223,25 @@ def test_production_code_does_not_import_test_support() -> None:
     graph = build_import_graph()
     reachable = reachable_from_namespace(graph, AIMEDIA_PACKAGE)
     assert _forbidden_hits(reachable, FORBIDDEN_TEST_ROOTS) == set()
+
+
+USAGE_METRICS_MODULE = "aimedia.usage_metrics"
+
+
+def test_usage_metrics_is_pure_leaf_policy() -> None:
+    """usage_metrics — листовая pure-политика: только stdlib, без aimedia-модулей.
+
+    Карточка L1 требует, чтобы единый policy-helper метрик не импортировал
+    application/presentation, CLI, storage, transport и logger; application и
+    presentation зависят от него, а не наоборот. Инвариант закреплён в сильнейшей
+    форме: ни одного `aimedia.*`-импорта, поэтому и транзитивно ничего не тянется.
+    """
+    graph = build_import_graph()
+    assert USAGE_METRICS_MODULE in graph
+    own = graph[USAGE_METRICS_MODULE]
+    assert not any(target == "aimedia" or target.startswith("aimedia.") for target in own)
+    reachable = reachable_modules(graph, USAGE_METRICS_MODULE)
+    assert _forbidden_hits(reachable, FORBIDDEN_INTERNAL_ROOTS) == set()
 
 
 def test_domain_does_not_call_open_or_path_io() -> None:

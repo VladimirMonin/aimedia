@@ -18,6 +18,16 @@ CLI не выполняет HTTP/ORM запросы напрямую и не р�
   filesystem/storage ошибки. Parser errors не печатают исходные значения; ANSI,
   progress и diagnostics не идут в stdout. Decimal строкой, UTC ISO timestamps,
   неизвестные концептуальные поля null. Secrets redacted до presentation.
+- Публичный Job (generate/batch/retry/recent/search/sync/show) строится одной
+  проекцией `aimedia.presentation` (`public_job_view`/`public_usage_view`/
+  `public_error_view`) из валидированного Job/Usage: счётчики usage — int|null,
+  `0`/null/отсутствие не подменяют друг друга, raw фильтруется политикой
+  `aimedia.usage_metrics` (известные int-метрики строго int, `cost`/`cost_rub` —
+  конечный Decimal/строка точной формы, non-finite и credential-имена
+  отвергаются). `emit` не применяет повторную blanket-редакцию к уже
+  спроецированному `PublicDocument`; прочие потребители `emit` (config, models,
+  help, costs, общие ошибки) остаются под `redact`, глобальный флаг пропуска
+  редакции для произвольного словаря не вводится.
 - Exit codes: 0 success, 1 unexpected, 2 argv, 3 validation, 4 provider/config,
   5 remote failure, 6 timeout, 7 local files/artifacts, 8 storage, 9 partial batch,
   130 interrupt; 130 не означает remote cancel.
