@@ -27,6 +27,7 @@ from aimedia.domain.inputs import CompiledPrompt
 from aimedia.domain.job import Job
 from aimedia.domain.refs import ModelRef, ProviderRef
 from aimedia.domain.requests import ImageGenerationRequest, JobKind
+from aimedia.registry import load_builtin_registry, parse_model_record
 from aimedia.storage.database import DatabaseManager
 from aimedia.storage.ownership import claim_job
 from aimedia.storage.repository import PeeweeJobRepository
@@ -562,10 +563,64 @@ def test_safe_get_retry_and_local_interrupt_never_repeat_submit(
         assert sum(method == "GET" for method, _ in server.calls) == 3
 
 
-def test_explicit_unverified_model_choice_and_config_no_clobber(tmp_path, offline_cli):
+SYNTHETIC_EXPERIMENTAL_YAML = """\
+schema_version: 1
+id: synthetic-experimental
+name: Synthetic Experimental
+family: image
+status: experimental
+inputs:
+  prompt:
+    required: true
+outputs:
+  images:
+    min: 1
+    max: 1
+providers:
+  polza:
+    remote_model_id: synthetic/experimental-model
+"""
+
+
+def test_experimental_model_gate_requires_flag_and_config_no_clobber(
+    tmp_path, offline_cli, monkeypatch
+):
+    """Гейт живёт на синтетической experimental-модели: встроенные записи уже active.
+
+    Без флага — отказ до HTTP с INVALID_PARAMETER_VALUE; с флагом гейт пройден
+    и отказывает уже проверка ключа; встроенная active-модель без флага также
+    доходит только до проверки ключа. Ни одна ветка не создаёт вызова к серверу.
+    """
     runner, server, _ = offline_cli
-    rejected = invoke(runner, ["image", "generate", "--model", MODEL, "--prompt", "robot"], 3)
+    monkeypatch.setattr(
+        bootstrap,
+        "load_builtin_registry",
+        lambda: (*load_builtin_registry(), parse_model_record(SYNTHETIC_EXPERIMENTAL_YAML)),
+    )
+    rejected = invoke(
+        runner, ["image", "generate", "--model", "synthetic-experimental", "--prompt", "robot"], 3
+    )
     assert rejected["data"]["job"]["status"] == "failed" and not server.calls
+    assert rejected["data"]["job"]["error"]["code"] == "INVALID_PARAMETER_VALUE"
+    monkeypatch.delenv("POLZA_API_KEY", raising=False)
+    passed_gate = invoke(
+        runner,
+        [
+            "image",
+            "generate",
+            "--model",
+            "synthetic-experimental",
+            "--allow-experimental",
+            "--prompt",
+            "robot",
+        ],
+        4,
+    )["data"]["job"]
+    assert passed_gate["error"]["code"] == "PROVIDER_AUTHENTICATION" and not server.calls
+    active_without_flag = invoke(
+        runner, ["image", "generate", "--model", MODEL, "--prompt", "robot"], 4
+    )["data"]["job"]
+    assert active_without_flag["error"]["code"] == "PROVIDER_AUTHENTICATION" and not server.calls
     path = tmp_path / "settings.toml"
     invoke(runner, ["config", "init", "--file", str(path)])
     original = path.read_bytes()
@@ -1185,7 +1240,7 @@ def test_mie_packaged_views_help_and_missing_key(tmp_path, offline_cli, monkeypa
     runner, server, _ = offline_cli
     model = invoke(runner, ["models", "show", MIE_MODEL])["data"]
     assert model["remote_model_id"] == MIE_REMOTE
-    assert model["status"] == "experimental"
+    assert model["status"] == "active"
     assert model["parameters"]["max_images"]["default"] == 1
     assert model["parameters"]["resolution"]["values"] == ["1K", "2K", "4K"]
     assert model["parameters"]["max_images"]["max"] == 1
@@ -1491,7 +1546,7 @@ def test_gpt25_alias_views_help_and_generation(offline_cli, alias, suffix):
     assert model in {item["id"] for item in listed}
     view = invoke(runner, ["models", "show", alias])["data"]
     assert view["remote_model_id"] == remote
-    assert view["status"] == "experimental"
+    assert view["status"] == "active"
     assert view["inputs"]["prompt"]["max_chars"] == 20000
     assert view["inputs"]["images"]["max"] == 16
     assert view["pricing"]["by_resolution"] == {"1K": "4", "2K": "7", "4K": "11"}
@@ -1527,7 +1582,7 @@ def test_gpt26_openai_route_controls_and_usage_ints_in_history(
     assert model in {item["id"] for item in listed}
     view = invoke(runner, ["models", "show", alias])["data"]
     assert view["remote_model_id"] == remote
-    assert view["status"] == "experimental"
+    assert view["status"] == "active"
     assert view["inputs"]["prompt"]["max_chars"] is None
     assert view["pricing"]["by_resolution"] == {}
     assert view["pricing"]["per_million"]["prompt_per_million"] == "587.808"

@@ -5,8 +5,10 @@ Loader не должен зависеть от текущей рабочей д�
 resolution»). Поэтому путь к данным берётся через package resources, а не через
 относительный `Path("./registry/models")`.
 
-Каталог содержит только официально документированные experimental bindings,
-не live_verified модели: см. `aimedia/registry/data/README.md`. Синтетические IDs
+Каталог содержит только официально документированные bindings с датированным
+provenance: lifecycle-статус записи (`active`/`experimental`/...) не заменяет
+live-evidence и не выдумывается из наличия YAML (D16); см.
+`aimedia/registry/data/README.md`. Синтетические IDs
 в production запрещены (D16), текущие tiers не являются гарантией будущей цены.
 """
 

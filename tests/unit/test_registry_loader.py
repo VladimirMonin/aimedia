@@ -402,8 +402,13 @@ def test_load_registry_root_missing_directory_is_empty(tmp_path: Path) -> None:
     assert load_registry_root(tmp_path / "absent") == ()
 
 
-def test_builtin_catalog_is_documented_experimental_not_live_verified() -> None:
-    """Only official catalog bindings, with conservative Guide reference limit."""
+def test_builtin_catalog_is_active_with_documented_provenance_not_live_verified() -> None:
+    """Only official catalog bindings, with conservative Guide reference limit.
+
+    Статус `active` — lifecycle-решение владельца (29.11.2026, волна W3); он не
+    заменяет provenance: verification остаётся датированным источником без
+    live-подтверждения записи (`verified_at` не заполняется выдуманной датой).
+    """
     records = load_builtin_registry()
     assert len(registry_files(builtin_registry_dir())) == len(records) == 7
     assert {record.providers["polza"].remote_model_id for record in records} == {
@@ -416,7 +421,7 @@ def test_builtin_catalog_is_documented_experimental_not_live_verified() -> None:
         "openai/gpt-image-2.6-flare",
     }
     for record in records:
-        assert record.status.value == "experimental"
+        assert record.status.value == "active"
         assert record.verification is not None and record.verified_at is None
         if not record.model_id.startswith("gpt-"):
             assert "polza.ai/api/v1/models/catalog" in record.verification.source

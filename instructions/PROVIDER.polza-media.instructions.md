@@ -58,7 +58,9 @@ upstreams. ProviderDto.max_price.image — ceiling published effective max
 References являются inputs, не количеством Jobs/outputs. Старые multi-output
 Job binding/ref/cost не мигрируют; их GET-only sync и generic multi-artifact
 processing сохраняются, но не доказывают новые multi-output submits.
-Binding остаётся experimental / NOT_LIVE_VERIFIED до отдельных source CLI proofs.
+Статус binding — `active` (W3, решение владельца 2026-11-29; source CLI proofs —
+jobs 193/194): статус ≠ live-claim, provenance/NOT_LIVE_VERIFIED и датированность
+verification остаются отдельной осью.
 Регрессии: test_polza_mie_count.py, test_polza_priced_routing.py и public CLI
 single/all-settings/multiref/legacy snapshot tests.
 
@@ -130,7 +132,9 @@ Unqualified Gemini без provider DTO выбирал бы upstream автома
 общие key=value model aliases; Gemini@mie/новые qualifiers не вводятся.
 Фильтр API **не** гарантирует actual billing, total Job или бюджет 200 RUB:
 фактические usage/cost и unknown reservations учитываются отдельно. Все эти
-binding остаются experimental/NOT_LIVE_VERIFIED. Регрессии —
+binding имеют статус `active` (W3, решение владельца 2026-11-29 по evidence
+jobs 193/194); provenance/NOT_LIVE_VERIFIED остаётся отдельной осью
+(статус ≠ live-claim). Регрессии —
 `tests/contracts/test_polza_priced_routing.py`.
 
 ## Documented async submit для fixed bindings

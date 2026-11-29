@@ -23,11 +23,13 @@ aimedia config show --json
 Установленный инструмент не ищет `.env` в текущем каталоге.
 
 ```text
-aimedia image generate --prompt "A watercolor laboratory robot" --model qwen-image-2-1 --allow-experimental --format webp
+aimedia image generate --prompt "A watercolor laboratory robot" --model qwen-image-2-1 --format webp
 aimedia jobs recent
 aimedia jobs show 1 --json
 ```
 
-Встроенные модели документированы официальным каталогом, но **не проверены live**.
-Требуется явный `--model` и `--allow-experimental`. Каталожная цена не гарантирует
-будущий тариф; фактическая стоимость берётся из ответа provider.
+Встроенные модели документированы официальным каталогом и имеют статус `active`:
+требуется явный `--model`, а `--allow-experimental` нужен только моделям со
+статусом experimental. Проверено живьём — только случаи, перечисленные в
+`models.capabilities`; остальное документировано и не проверено. Каталожная цена
+не гарантирует будущий тариф; фактическая стоимость берётся из ответа provider.

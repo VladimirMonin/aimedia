@@ -28,8 +28,9 @@ aimedia --help
 `release-manifest.json` и `SHA256SUMS`. Сверьте constraints/checksums с текущими assets;
 после установки `direct_url.json` должен соответствовать payload тега из manifest.
 Исходная установка → `f7fb04e6` (81 package-файл, 25 pins) и Windows/Linux CI —
-исторические результаты, не проверка новых моделей. Каталог моделей
-остаётся experimental.
+исторические результаты, не проверка новых моделей. Каталог моделей —
+`active` (волна W3): `--allow-experimental` нужен только моделям со статусом
+experimental.
 
 Если `v0.1.0` уже установлен и владелец явно разрешил обновление **того же тега**,
 обычный install может оставить прежнюю копию. После публикации обновлённых assets
@@ -74,18 +75,19 @@ aimedia config init
 Следующая команда **платная**, запускайте только намеренно:
 
 ```bash
-uv run --locked --no-env-file aimedia image generate --prompt "A watercolor laboratory robot" --model qwen-image-2-1 --allow-experimental --format webp --name robot
+uv run --locked --no-env-file aimedia image generate --prompt "A watercolor laboratory robot" --model qwen-image-2-1 --format webp --name robot
 ```
 
-`--allow-experimental` явно разрешает experimental запись каталога: наличие
-отдельного live receipt не активирует все модели/режимы как stable. Проверенные
+`--allow-experimental` нужен только моделям со статусом experimental: флаг
+явно разрешает такую запись каталога, но не делает все модели/режимы stable.
+Наличие отдельного live receipt не активирует все режимы; проверенные
 комбинации перечислены в отчёте. `--out` требует существующий каталог;
 по умолчанию файл в managed outputs.
 Промпты inline/file перемежаются в исходном порядке; `--image` повторяется.
 Ссылки на проверенные copies остаются читаемыми после удаления исходников.
 
 ```bash
-uv run --locked --no-env-file aimedia image batch prompts/*.md --model qwen-image-2-1 --allow-experimental --concurrency 3 --json
+uv run --locked --no-env-file aimedia image batch prompts/*.md --model qwen-image-2-1 --concurrency 3 --json
 ```
 
 **Один выходной image на Job/POST**; `--max-images > 1` отклоняется до HTTP.
@@ -99,7 +101,7 @@ Prompt≤5000, до16 PNG/JPEG/WebP refs; `--image` повторяется в н
 локальные `boat.png` и `cup.jpg` в следующем **платном** примере:
 
 ```text
-uv run --locked --no-env-file aimedia image generate --prompt "A still life combining the boat and cup references" --model gpt-5-4-image-2-mie --allow-experimental --resolution 2K --aspect-ratio 1:1 --image boat.png --image cup.jpg --max-images 1 --format webp --keep-original --json
+uv run --locked --no-env-file aimedia image generate --prompt "A still life combining the boat and cup references" --model gpt-5-4-image-2-mie --resolution 2K --aspect-ratio 1:1 --image boat.png --image cup.jpg --max-images 1 --format webp --keep-original --json
 uv run --locked --no-env-file aimedia jobs recent --json
 uv run --locked --no-env-file aimedia jobs show 1 --json
 uv run --locked --no-env-file aimedia jobs search "laboratory robot" --json
@@ -121,19 +123,20 @@ aimedia models show sunburst --json
 aimedia models show flare --json
 ```
 
-Для генерации используйте эти имена в `--model` и `--allow-experimental`.
+Для генерации используйте эти имена в `--model`; флаг не нужен — записи
+`active`, `--allow-experimental` требуется только моделям со статусом experimental.
 Тарифы/полный список пропорций — в `models show`; цена не гарантирует списание.
 Пример ниже **платный**, запускайте только намеренно:
 
 ```bash
-aimedia image generate --model sunburst --allow-experimental --prompt "A watercolor laboratory robot" --resolution 1K --aspect-ratio 1:1 --format webp
+aimedia image generate --model sunburst --prompt "A watercolor laboratory robot" --resolution 1K --aspect-ratio 1:1 --format webp
 ```
 
 Для Flare замените `sunburst` на `flare`. После обновления по прежнему тегу
 проверьте `aimedia models list`: в каталоге пять моделей. Баннер `0.1.0` сам по
 себе не отличает старую сборку от новой.
 
-Retry (`jobs retry 1 --allow-experimental`) — новая платная попытка и новый Job.
+Retry (`jobs retry 1`) — новая платная попытка и новый Job.
 Sync — только известное remote execution, никогда submit. Timeout/Ctrl+C не
 remote cancel. Unknown POST outcome не повторяется автоматически. RUB/USD
 раздельно, unknown не равен нулю; каталожный тариф не подменяет actual billing.

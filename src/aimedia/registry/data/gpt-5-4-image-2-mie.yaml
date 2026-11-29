@@ -2,7 +2,7 @@ schema_version: 1
 model_id: gpt-5-4-image-2-mie
 name: GPT-5.4 Image 2 MIE
 family: image
-status: experimental
+status: active
 capabilities:
   text_to_image: true
   reference_images:

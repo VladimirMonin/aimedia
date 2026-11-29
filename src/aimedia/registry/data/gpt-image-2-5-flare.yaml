@@ -2,7 +2,7 @@ schema_version: 1
 model_id: gpt-image-2-5-flare
 name: GPT Image 2.5 Flare
 family: image
-status: experimental
+status: active
 aliases: [flare, flair]
 capabilities:
   text_to_image: true

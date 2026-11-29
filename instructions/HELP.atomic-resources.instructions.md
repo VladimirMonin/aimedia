@@ -20,7 +20,11 @@ description: "Читай при изменении packaged Markdown help/topics
 - `help <topic> --raw` — resolved Markdown без front matter/неразрешённых
   directives/ANSI; `--json` содержит точно тот же markdown и metadata/related.
   Human rendering — Rich Markdown, не выполнение HTML/JS.
-- Каталог documented/experimental явно live unverified. Опубликованная pricing
+- Статусы записей каталога (`active`/`experimental`) — lifecycle-решения и не
+  заявляют live-поддержку. Help называет живой статус только с указанием
+  проверенных случаев (словарь evidence плана: DOCUMENTED/OFFLINE_TESTED/
+  LIVE_VERIFIED), непроверённые комбинации остаются «документировано, не
+  проверено». Опубликованная pricing
   metadata не является actual billing или будущей гарантией.
 - Help не пишет пользовательские данные и не требует credentials/API. Тесты
   resources/first-run примеров выполняются offline в tmp roots; installed wheel

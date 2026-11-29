@@ -8,7 +8,7 @@ related: [image.generate, jobs.history, jobs.sync]
 # Batch
 
 ```text
-aimedia image batch prompts/*.md --model qwen-image-2-1 --allow-experimental --concurrency 3 --format webp --json
+aimedia image batch prompts/*.md --model qwen-image-2-1 --concurrency 3 --format webp --json
 ```
 
 Каждый positional UTF-8 prompt-файл — отдельный Job. Glob раскрывается программой

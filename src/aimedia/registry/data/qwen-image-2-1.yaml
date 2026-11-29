@@ -2,7 +2,7 @@ schema_version: 1
 model_id: qwen-image-2-1
 name: Qwen Image 2.1
 family: image
-status: experimental
+status: active
 capabilities:
   text_to_image: true
   reference_images:

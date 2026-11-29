@@ -14,8 +14,12 @@ aimedia models show qwen-image-2-1 --json
 
 {{models}}
 
-Документированный каталог ≠ live-проверка. Все встроенные записи experimental;
-обычный запуск требует `--allow-experimental` и явный выбор модели. Remote IDs и
+Документированный каталог ≠ live-проверка. Все встроенные записи имеют статус
+`active` (снятие флага experimental — решение владельца 29.11.2026 по evidence
+живых прогонов): обычный запуск требует только явный выбор модели,
+`--allow-experimental` нужен только моделям со статусом experimental.
+Проверено живьём — только случаи, явно перечисленные ниже; всё остальное
+documented, не проверено. Remote IDs и
 параметры Qwen/Gemini взяты из официального public catalog GET 2026-09-30, без авторизации.
 MIE count binding подтверждён публичными guide/model Markdown, не live и не MCP catalog.
 У Gemini каталог даёт 14 refs, Guide — 8: консервативно используем максимум 8.
@@ -51,7 +55,8 @@ routing (only=[mie], без fallback) и Media `input.max_images=1`.
 Включены документированные MIE настройки, prompt и references; значения/лимиты/
 цены показаны ниже из Registry. Условные ограничения: auto (в том числе default)
 только в 1K; 1:1 недоступно в 4K. Seed/quality и пропорции других upstreams не
-принимаются. Не alias GPT Image 2.5/Sunburst. Experimental / NOT_LIVE_VERIFIED.
+принимаются. Не alias GPT Image 2.5/Sunburst. Статус `active`; живых генераций
+не было (NOT_LIVE_VERIFIED) — не обещание всех live сценариев.
 
 Цена Registry — metadata выбранного MIE, не обещание actual billing.
 Без fixed MIE routing другой upstream может иметь токенную цену. Фактическая
@@ -63,7 +68,9 @@ routing (only=[mie], без fallback) и Media `input.max_images=1`.
 
 Отдельные модели, не aliases GPT-5.4 Image 2. Короткие имена: `sunburst`, `flare`;
 `flair` — дополнительный CLI alias Flare, не название модели Polza.
-Public catalog/model pages проверены 2026-10-04; живые вызовы не выполнялись.
+Public catalog/model pages проверены 2026-10-04. Живьём проверен Sunburst:
+text-to-image и запросы с 1–6 референсами (живые Jobs 18.10–27.11.2026).
+Flare живьём не вызывался — остаётся документированным, не проверенным.
 Используются только MIE, один результат и явные defaults из Registry. Для auto
 доступно только 1K, для 1:1 недоступно 4K. Quality из обзорного текста Flare не
 входит в опубликованный MIE input contract: quality/seed не поддерживаются.
@@ -79,13 +86,21 @@ Public catalog/model pages проверены 2026-10-04; живые вызов�
 29.11.2026 (`aimedia-api-spike-r0`, независимый ревью PASS): exact IDs, pin
 `provider.only=[openai]`, `allow_fallbacks=false`, async submit, артефакт
 `data[{url}]` на s3.polza.ai без Authorization и точный `usage.cost_rub` в RUB.
+Живьём проверено 29.11.2026: text-to-image (P01/P02, job 193 Sunburst) и один
+референс (P03 Sunburst, job 194 Flare) через source CLI; GIF text-to-image
+подтверждён пробой G2 (9 кадров × 200 мс).
 `input.quality=low` принят пробой без echo — применение значений quality не
-доказано; `background`, `aspect_ratio` и max_images>1 — декларации каталога
-2026-11-29, live не пробовались (продуктовый cap остаётся 1). None = не выбрано:
+доказано; `background` отправлялся в job 193 (принят сервером без echo,
+применение не подтверждено); `aspect_ratio` и max_images>1 — декларации
+каталога 2026-11-29, live не пробовались (продуктовый cap остаётся 1). None = не выбрано:
 поле не отправляется, server default не перезаписывается. Тариф — токенный RUB
 за миллион (документация каталога), не цена за картинку; фактическая стоимость
-только из `usage.cost_rub` ответа, не расчёт по токенам. Live-прогон
-установленного CLI — отдельный следующий шаг.
+только из `usage.cost_rub` ответа, не расчёт по токенам. Не проверено и
+остаётся документированным: гифка с референсом — сервер отказал («Для
+анимированного GIF недоступен параметр images»), управление кадрами
+frame_count/frame_duration_ms неизвестно, применение quality/background,
+`aspect_ratio` и форматы live не подтверждались. Live-прогон установленного
+CLI (T2) — отдельный следующий шаг.
 
 {{model:gpt-image-2-6-sunburst}}
 

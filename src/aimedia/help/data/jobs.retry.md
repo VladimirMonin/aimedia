@@ -8,7 +8,7 @@ related: [jobs.sync, jobs.history, image.references]
 # Retry
 
 ```text
-aimedia jobs retry 1 --allow-experimental --json
+aimedia jobs retry 1 --json
 ```
 
 Создаётся **новый** Job с relation `retry_of`. Prompt/параметры и проверенные managed
@@ -24,5 +24,6 @@ aimedia jobs retry 1 --allow-experimental --json
 относительный каталог или строка вместо bool) — безопасный отказ до создания новой
 попытки; никакого тихого coercion нет. Для старых Job без этих метаданных действуют
 defaults: managed output, имя `result`, без original-копии. Старые artifacts и
-billing не копируются в новый Job. `--allow-experimental` — разрешение текущего
-запуска, оно не сохраняется в intent.
+billing не копируются в новый Job. `--allow-experimental` требуется только
+моделям со статусом experimental; это разрешение текущего запуска, оно не
+сохраняется в intent.

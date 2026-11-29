@@ -8,7 +8,7 @@ related: [image.references, image.batch, jobs.sync, models.capabilities]
 # Одна генерация
 
 ```text
-aimedia image generate --prompt-file base.md --prompt "Full body" --prompt-file scene.md --model qwen-image-2-1 --allow-experimental --resolution 1K --aspect-ratio 1:1 --format webp --name robot
+aimedia image generate --prompt-file base.md --prompt "Full body" --prompt-file scene.md --model qwen-image-2-1 --resolution 1K --aspect-ratio 1:1 --format webp --name robot
 ```
 
 `--prompt` и `--prompt-file` объединяются строго в порядке argv, разделитель — два
@@ -26,13 +26,15 @@ managed `outputs/<job_id>`. Нет скрытой второй копии; no-cl
 отдельных Jobs и несколько входных `--image` остаются доступными.
 
 ```text
-aimedia image generate --prompt "Combine layout and palette" --model gpt-5-4-image-2-mie --allow-experimental --resolution 2K --aspect-ratio 16:9 --image layout.png --image palette.jpeg --format webp --json
+aimedia image generate --prompt "Combine layout and palette" --model gpt-5-4-image-2-mie --resolution 2K --aspect-ratio 16:9 --image layout.png --image palette.jpeg --format webp --json
 ```
 
 GPT MIE включает документированные настройки и несколько входных references;
 лимиты/defaults/pricing — в `models show`. Auto (включая default) только при 1K;
 1:1 недоступно при 4K. `--seed`/`--quality` без документированной поддержки не
-принимаются. Experimental / NOT_LIVE_VERIFIED — не обещание всех live сценариев.
+принимаются. Статус `active` снят с experimental по решению владельца 29.11.2026;
+живых генераций MIE не было (NOT_LIVE_VERIFIED) — это не обещание всех live
+сценариев.
 Inputs архивируются до POST; managed копии/история сохраняются после удаления
 исходников. `--format` остаётся локальным PNG/JPEG/WebP.
 
@@ -40,8 +42,10 @@ Inputs архивируются до POST; managed копии/история с�
 `sunburst-2-6`/`flare-2-6`) идут через upstream `openai` с тем же async Media
 маршрутом; их допустимые `--quality`/`--background`/`--aspect-ratio` объявляет
 `models show` выбранной модели. Ни один control не имеет неявного default:
-поле не выбрано — не отправляется. `--quality=low` подтверждён живой пробой без
-echo; остальные значения и `--background` — декларации каталога. У 2.5/MIE
+поле не выбрано — не отправляется. Живьём проверены text-to-image и один
+референс у обеих 2.6 (jobs 193/194, пробы P01–P03, 29.11.2026); `--quality=low`
+принят пробой без echo — применение значений quality не доказано; остальные
+значения и `--background` — декларации каталога, live не проверялись. У 2.5/MIE
 `--background` не заявлен и отклоняется до HTTP.
 
 Исторический Job, запросивший несколько outputs, сохраняет свой snapshot.

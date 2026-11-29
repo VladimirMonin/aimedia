@@ -2,7 +2,7 @@ schema_version: 1
 model_id: gpt-image-2-5-sunburst
 name: GPT Image 2.5 Sunburst
 family: image
-status: experimental
+status: active
 aliases: [sunburst]
 capabilities:
   text_to_image: true

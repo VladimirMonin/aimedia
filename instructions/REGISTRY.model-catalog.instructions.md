@@ -1,7 +1,7 @@
 ---
 applyTo: "src/aimedia/registry/**, tests/contracts/**, tests/unit/test_registry_*.py, tests/security/test_registry_data_only.py"
 name: "REGISTRY.ModelCatalog"
-description: "Читай при изменении src/aimedia/registry или его тестов: строгая data-only загрузка YAML, alias/effective resolution, provider override, единый источник допустимых значений для validation и help/JSON, происхождение сведений (documented vs live_verified), безопасные события Registry и documented experimental production bindings."
+description: "Читай при изменении src/aimedia/registry или его тестов: строгая data-only загрузка YAML, alias/effective resolution, provider override, единый источник допустимых значений для validation и help/JSON, происхождение сведений (documented vs live_verified), безопасные события Registry и lifecycle-статусы production bindings (active/experimental)."
 ---
 
 # REGISTRY — Model Registry (E03, C05)
@@ -62,6 +62,13 @@ Registry v0.1 различает только:
 (release-scope, R04), а не запись в каталоге. Не добавляй это значение, пока не
 появится источник, отличающий «есть в Registry» от «проверена живым вызовом».
 
+**Lifecycle-статус записи (`ModelStatus`) не равен provenance.** Снятие
+`experimental` (волна W3, решение владельца 2026-11-29) — снятие обязательного
+флага `--allow-experimental`, а не заявление live-поддержки. Утверждения о живой
+проверке допустимы только по словарю evidence плана (`DOCUMENTED` /
+`OFFLINE_TESTED` / `LIVE_VERIFIED`) **с указанием проверенных случаев**;
+непроверённые комбинации параметров остаются «документировано, не проверено».
+
 ## Встроенный каталог и реальные данные 🚧
 
 - Production YAML (`src/aimedia/registry/data/`, package resource) содержит только
@@ -73,12 +80,17 @@ Registry v0.1 различает только:
   переносятся в production каталог без проверки.
 - На E03 каталог был пуст. После authoritative public catalog GET добавлены только
   `qwen/image-2.1` и `google/gemini-3.1-flash-image-preview`, с источником/датой,
-  **experimental**, без live_verified/active claims. Gemini refs консервативно ≤8
-  (Guide), несмотря на catalog 14. Явное использование требует
-  `--allow-experimental`; missing unit parameter не выдумывается, >1 output
-  отклоняется adapter до POST. Синтетические IDs остаются только в tests.
+  без live_verified claims; изначально experimental с обязательным
+  `--allow-experimental`. С 2026-11-29 (волна W3, решение владельца по evidence
+  живых прогонов 2.5/2.6) все семь записей — **active**: флаг нужен только
+  моделям со статусом experimental, гейт в `bootstrap.prepare_provider`
+  сохраняется для будущих experimental-моделей. Живых генераций Qwen/Gemini нет.
+  Gemini refs консервативно ≤8 (Guide), несмотря на catalog 14. Missing unit
+  parameter не выдумывается, >1 output отклоняется adapter до POST. Синтетические
+  IDs остаются только в tests.
 - `gpt-5-4-image-2-mie` → canonical `openai/gpt-5.4-image-2`, fixed MIE only
-  в adapter, experimental/NOT_LIVE_VERIFIED. По прямому решению CN-05 включены все
+  в adapter; статус active (W3), живых генераций не было (NOT_LIVE_VERIFIED в
+  verification). По прямому решению CN-05 включены все
   документированные MIE настройки: enum/defaults и exact Decimal pricing в одном
   YAML, prompt≤5000 и images≤16 с PNG/JPEG/WebP через inputs/capabilities. Max byte
   size неизвестен; не выдумывать его. Новое max_images min=max=default=1,
@@ -112,7 +124,10 @@ Registry v0.1 различает только:
   **openai, не MIE**; aliases ровно `sunburst-2-6` / `flare-2-6` (2.5-алиасы не
   трогаются). Маршрут Media v1 подтверждён живой R0-пробой 29.11.2026
   (`aimedia-api-spike-r0`, ревью PASS): exact IDs, pin, async, `data[{url}]` на
-  s3.polza.ai, точный `cost_rub`. `input.quality=low` принят пробой **без echo** —
+  s3.polza.ai, точный `cost_rub`. Статус active (W3); живьём проверено 29.11.2026:
+  text-to-image (P01/P02, job 193 Sunburst), один референс (P03 Sunburst,
+  job 194 Flare) и GIF text-to-image (G2); gif+reference отклонён сервером,
+  кадро-контролы неизвестны. `input.quality=low` принят пробой **без echo** —
   применение значений не доказано; `background`/`aspect_ratio` (15 значений,
   включая вне archived-DTO) — декларации каталога, live не пробовались. Оба
   controls опциональны без неявного default: None — поле не отправляется, server
@@ -125,7 +140,8 @@ Registry v0.1 различает только:
   Регрессии — `tests/contracts/test_gpt26_bindings.py`.
 - GPT Image 2.5 — отдельные `gpt-image-2-5-sunburst` / `gpt-image-2-5-flare` →
   `openai/gpt-image-2.5-sunburst` / `openai/gpt-image-2.5-flare`, fixed MIE,
-  documented/experimental. Aliases `sunburst`, `flare`, `flair` не меняют wire ID.
+  documented; статус active (W3). Живые генерации Sunburst (text-to-image и
+  1–6 референсов) выполнялись 10–11.2026; Flare живьём не вызывался. Aliases `sunburst`, `flare`, `flair` не меняют wire ID.
   Public catalog задаёт prompt≤20000, refs≤16 и расширенные ratios; YAML — источник
   enums/цен. Required 1K/auto передаются явно (не upstream price default11).
   Quality из marketing текста Flare не является input-контрактом MIE. Новые модели

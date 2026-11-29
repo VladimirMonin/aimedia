@@ -40,8 +40,10 @@ CLI не выполняет HTTP/ORM запросы напрямую и не р�
   human-вывод при history-отказе печатает полный envelope в stdout — явное
   документированное исключение human-контракта, а не разрешение произвольного
   текстового вывода. Нет audio/server/MCP/maintenance/detach или произвольного provider JSON.
-- Явный model обязателен. Documented experimental модели требуют
-  `--allow-experimental`; это выбор пользователем, не заявление live verification.
+- Явный model обязателен. Модели со статусом experimental требуют
+  `--allow-experimental`; для записей `active` флаг не требуется (волна W3,
+  29.11.2026), механизм гейта сохраняется для будущих experimental-моделей.
+  Это выбор пользователем, не заявление live verification.
   Local --format отделён от provider output; явный --out уже существует и
   preflight выполняется до POST. --keep-original — отдельная роль, no-clobber.
   --format имеет parser choices png/jpeg/webp/jpg: иной формат — 2 без Job;

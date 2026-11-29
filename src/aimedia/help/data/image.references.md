@@ -8,7 +8,7 @@ related: [image.generate, jobs.history, jobs.retry]
 # Reference images
 
 ```text
-aimedia image generate --prompt "Keep the character" --image face.png --image clothes.webp --model qwen-image-2-1 --allow-experimental
+aimedia image generate --prompt "Keep the character" --image face.png --image clothes.webp --model qwen-image-2-1
 ```
 
 Порядок `--image` сохраняется. MIME, размер и SHA-256 проверяются по байтам, не

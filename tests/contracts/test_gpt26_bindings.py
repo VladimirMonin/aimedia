@@ -232,7 +232,7 @@ def test_views_match_yaml_record(model: str, remote: str, alias: str):
     """models list/show и help читают ту же запись: статусы, enums, тариф, провенанс."""
     effective = resolver().resolve(alias, "polza")
     view = build_model_view(effective)
-    assert view.status == "experimental"
+    assert view.status == "active"
     assert view.provider_id == "polza" and view.remote_model_id == remote
     assert view.aliases == (alias,)
     assert view.inputs["prompt"].max_chars is None  # каталог 2.6 не объявляет лимит
@@ -265,7 +265,7 @@ def test_views_match_yaml_record(model: str, remote: str, alias: str):
     assert "Published maximum" not in help_text
     summaries = {summary.id: summary for summary in build_model_list(load_builtin_registry())}
     assert summaries[model].providers == ("polza",)
-    assert summaries[model].status == "experimental"
+    assert summaries[model].status == "active"
 
 
 def _live_response_text() -> str:

@@ -2,7 +2,7 @@ schema_version: 1
 model_id: gemini-3-1-flash-image-preview
 name: Gemini 3.1 Flash Image Preview
 family: image
-status: experimental
+status: active
 capabilities:
   text_to_image: true
   reference_images:
