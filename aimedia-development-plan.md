@@ -1252,7 +1252,7 @@ flowchart TD
 
 После M1 **M2** может идти параллельно core lane в отдельном worktree, но пишет только `providers/openrouter/` и новые focused tests. **M3** выполняется интегратором после **M2 + L2 + C5**: он меняет config/bootstrap/shared dispatcher/public views/CLI/new records и интеграционные tests, затем передаёт результат T2. **M4** остаётся отдельной условной работой и не блокирует основной release gate; metadata script можно подготовить после freeze, не трогая production records.
 
-Изменения frozen `registry/models.py`, `resolver.py`, `domain/requests.py`, snapshot envelope и fingerprint contract согласуются интегратором и выполняются одним writer. 
+Изменения frozen `registry/models.py`, `resolver.py`, `domain/requests.py`, snapshot envelope и fingerprint contract согласуются интегратором и выполняются одним writer.
 
 **Handoff D1:** обновить `REGISTRY.model-catalog`, `PROVIDER.polza-media`, `CLI.public-image`, `CORE.domain-boundary`, `DATA.sqlite-history`, relevant execution/help instructions; создать NEW OpenRouter provider instruction и внести её в AGENTS.md. Обновить README, packaged atomic help, verification matrix и accepted decision/change note. Карты M1–M4 передают точный факт/команду/изменённый контракт; D1 редактирует документы одним owner, чтобы параллельные агенты не переписывали одни и те же инструкции.
 
