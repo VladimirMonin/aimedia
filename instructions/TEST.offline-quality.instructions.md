@@ -1,7 +1,7 @@
 ---
 applyTo: "tests/**, scripts/quality.py, pyproject.toml, .github/workflows/**, uv.lock"
 name: "TEST.OfflineQuality"
-description: "Читай при изменении tests/, scripts/quality.py, конфигурации pytest/Ruff/mypy или CI: обязательные offline-гейты, режимы quality, сетевая изоляция и изоляция секретов."
+description: "Читай при изменении tests/, scripts/quality.py, конфигурации pytest/Ruff/mypy или CI: обязательные offline-гейты, режимы quality, сетевая изоляция с proxy-sanitation и изоляция секретов Polza/OpenRouter."
 ---
 
 # TEST — Offline-гейты и качество aimedia
@@ -39,8 +39,9 @@ JUnit/coverage XML и live-evidence добавляются вместе с со�
   failure `66`, даже если общий pytest-запуск всех suites зелёный за счёт соседних
   каталогов;
 - `SKIPPED`/`XFAILED`/`NOT_COLLECTED` не считаются `PASSED`;
-- секретные переменные удаляются из окружения harness до spawn дочерних проверок,
-  а окружение каждого ребёнка строится через общий `child_process_env()`.
+- секретные переменные Polza/OpenRouter и proxy-переменные удаляются из окружения
+  harness до spawn дочерних проверок, а окружение каждого ребёнка строится через
+  общий `child_process_env()`.
 
 Список `REQUIRED_SUITES` в `scripts/quality.py` расширяется вместе с появлением
 реальных каталогов тестов; добавлять несуществующий suite заранее запрещено.
@@ -56,7 +57,7 @@ JUnit/coverage XML и live-evidence добавляются вместе с со�
 
 Единый владелец правил — `tests/offline/offline_policy.py`; его же импортирует
 `scripts/quality.py`. Это единственное место, где перечислены имя guard, имена
-секретов и правило `PYTHONPATH`.
+секретов двух провайдеров, proxy-имена и правило `PYTHONPATH`.
 
 - Тестовый контур запрещает подключения к любому не-loopback адресу. Guard
   реализован в `tests/conftest.py` на уровне `socket` (`connect`, `connect_ex`,
@@ -64,15 +65,37 @@ JUnit/coverage XML и live-evidence добавляются вместе с со�
   `offline_policy.ensure_socket_guard()` и не снимается отдельным тестом.
   Loopback разрешён и покрыт реальным тестом с локальным HTTP-эмулятором.
 - Политика распространяется на **дочерние Python-процессы**, а не только на
-  pytest-процесс. `offline_policy.child_process_env()` возвращает окружение
-  ребёнка: секреты удалены, а `tests/offline` добавлен в `PYTHONPATH`, поэтому
-  интерпретатор импортирует `tests/offline/sitecustomize.py` и устанавливает тот
-  же guard. `scripts/quality.py` строит так окружение каждой обязательной проверки.
+  pytest-процесс. `offline_policy.child_process_env()` возвращает новую mapping
+  ребёнка (parent env не мутируется): секреты и proxy-переменные удалены, а
+  `tests/offline` добавлен в `PYTHONPATH`, поэтому интерпретатор импортирует
+  `tests/offline/sitecustomize.py` и устанавливает тот же guard, а также раннюю
+  proxy-sanitation до импорта HTTP-клиента. `scripts/quality.py` строит так
+  окружение каждой обязательной проверки. `--no-env-file` отключает загрузку
+  `.env`, но не заменяет очистку уже экспортированных значений.
 - Секретные переменные удаляются трижды: при импорте `tests/conftest.py` (до
   collection), в autouse-fixture каждого теста и в окружении каждого ребёнка.
-  Кроме `POLZA_API_KEY` очищается имя-алиас, на которое ссылается
-  `AIMEDIA_POLZA_API_KEY_ENV`. Значения никогда не читаются и не логируются;
-  возвращаются только имена удалённых переменных.
+  Default-имена двух провайдеров — `POLZA_API_KEY` и `OPENROUTER_API_KEY` (секрет
+  по умолчанию до принятия config-контракта). Дополнительно очищаются
+  переменные-алиасы, на которые ссылаются локаторы `AIMEDIA_POLZA_API_KEY_ENV`
+  и `AIMEDIA_OPENROUTER_API_KEY_ENV` (предлагаемый locator OpenRouter; имя
+  синхронизируется с фактическим config-контрактом provider/config-карточки). Из
+  значения локатора читается только имя переменной, затем переменная удаляется
+  по имени; значение ключа не извлекается и не логируется. Пустые и
+  повторяющиеся алиасы не дают дублей. Локаторы переносятся в ребёнка как есть.
+  Test policy не импортирует production config и не читает пользовательский
+  TOML. Возвращаются только имена удалённых переменных.
+- Proxy-переменные `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, `NO_PROXY` во всех
+  вариантах регистра удаляются общим `offline_policy.scrub_proxy_env()` из копии
+  child env, из процесса harness/pytest до collection и в каждом тесте.
+  Сравнение — по имени ключа без чтения/печати URL, userinfo и credentials;
+  helper возвращает только удалённые имена. Удаление NO_PROXY делает окружение
+  детерминированным после отключения остальных proxy, а прямой loopback HTTP без
+  proxy продолжает работать. Унаследованный proxy на loopback обходил guard через
+  разрешённый локальный relay: обход закрыт детерминированным regression
+  `tests/security/test_offline_guard.py::test_child_process_inherited_proxy_cannot_reach_relay`
+  с собственным loopback relay (счётчик обращений, константный ответ, без
+  внешнего forwarding): synthetic proxy env → sanitation → реальный child →
+  `http://audit-target.invalid/` блокируется guard, relay получает ноль запросов.
 - Тестовые данные и конфигурация направляются в временные каталоги; пользовательский
   data/config-root не создаётся и не изменяется. Для CLI-subprocess и installed smoke
   задавай явные disposable `--config`/`AIMEDIA_CONFIG` и `--data-dir`/`AIMEDIA_DATA_DIR`;
@@ -91,7 +114,11 @@ JUnit/coverage XML и live-evidence добавляются вместе с со�
 **Честная граница изоляции.** Покрыты Python-процессы, запущенные тем же
 интерпретатором и унаследовавшие `PYTHONPATH`. Произвольный внешний бинарник
 (`curl`, `git`, браузер) этим guard не перехватывается — для него нужна отдельная
-изоляция уровня ОС, и он не считается покрытым.
+изоляция уровня ОС, и он не считается покрытым. Системный proxy ОС (например,
+настройки реестра Windows) политикой не перехватывается. Портовый allowlist и OS
+sandbox не вводятся: они добавляются только при отдельном подтверждённом риске.
+Намеренно сконструированный relay в regression доказывает закрытый обход и не
+выдаётся за покрытие внешних бинарников.
 
 ## Обязательные команды
 
@@ -102,6 +129,14 @@ uv run --locked --no-env-file aimedia version --json
 uv run --locked --no-env-file ruff check .
 uv run --locked --no-env-file ruff format --check .
 uv run --locked --no-env-file mypy src/aimedia
+```
+
+Безопасные команды offline-прогона (focused-регрессии изоляции и precommit-гейт;
+сети нет, секреты и proxy удаляет общая policy до collection/child spawn):
+
+```bash
+uv --no-config run --locked --offline --no-env-file python -m pytest tests/security/test_offline_guard.py tests/security/test_secret_isolation.py tests/tooling/test_quality_runner.py -m "not live" --strict-markers
+UV_OFFLINE=1 uv --no-config run --locked --offline --no-env-file python scripts/quality.py quick --report-dir artifacts/quality/precommit
 ```
 
 ## Конфигурация

@@ -4,8 +4,11 @@
 
 1. запрет подключений к внешней сети на уровне `socket` (loopback разрешён для
    provider-emulator);
-2. имена секретных переменных окружения и их удаление из окружения;
-3. окружение дочернего процесса: санитизированное и с каталогом этого модуля в
+2. имена секретных переменных окружения двух провайдеров и их удаление из
+   окружения;
+3. proxy-переменные окружения и их удаление: унаследованный proxy обходит guard
+   через разрешённый loopback relay;
+4. окружение дочернего процесса: санитизированное и с каталогом этого модуля в
    `PYTHONPATH`.
 
 Модуль используют `tests/conftest.py` (до collection и в fixtures),
@@ -16,7 +19,7 @@ Python-процесса, у которого этот каталог есть в
 Честная граница: политика покрывает Python-процессы, запущенные тем же
 интерпретатором и унаследовавшие `PYTHONPATH`. Произвольный внешний бинарник
 (`curl`, `git`, браузер) она не перехватывает — для него нужна отдельная изоляция
-уровня ОС.
+уровня ОС. Портовый allowlist и OS sandbox сознательно не вводятся.
 """
 
 from __future__ import annotations
@@ -32,12 +35,28 @@ from typing import Any
 GUARD_DIR = os.path.dirname(os.path.abspath(__file__))
 
 # Переменные окружения, значения которых считаются секретами и не должны попадать
-# ни в тестовый процесс, ни в его потомков.
-SECRET_ENV_VARS: tuple[str, ...] = ("POLZA_API_KEY",)
+# ни в тестовый процесс, ни в его потомков. Два провайдера: Polza и OpenRouter
+# (секрет по умолчанию до принятия config-контракта).
+SECRET_ENV_VARS: tuple[str, ...] = ("POLZA_API_KEY", "OPENROUTER_API_KEY")
 
-# Локатор имени секрета: значение этой переменной — имя другой переменной, в
-# которой лежит ключ. Само значение локатора секретом не является.
+# Локатор имени секрета Polza: значение этой переменной — имя другой переменной,
+# в которой лежит ключ. Само значение локатора секретом не является.
 API_KEY_ENV_LOCATOR = "AIMEDIA_POLZA_API_KEY_ENV"
+
+# Предлагаемый локатор имени секрета OpenRouter; синхронизируется с фактическим
+# config-контрактом после provider/config-карточки. Из значения читается только
+# имя переменной; значение ключа не извлекается.
+OPENROUTER_API_KEY_ENV_LOCATOR = "AIMEDIA_OPENROUTER_API_KEY_ENV"
+
+API_KEY_ENV_LOCATORS: tuple[str, ...] = (API_KEY_ENV_LOCATOR, OPENROUTER_API_KEY_ENV_LOCATOR)
+
+# Proxy-переменные окружения: их наследование позволяет guarded-процессу уйти во
+# внешнюю сеть через разрешённый loopback relay. Удаляются во всех вариантах
+# регистра, включая NO_PROXY — после отключения остальных proxy это делает
+# окружение детерминированным, а прямой loopback HTTP продолжает работать.
+PROXY_ENV_VARS: tuple[str, ...] = ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY")
+
+_PROXY_ENV_NAMES_UPPER = frozenset(PROXY_ENV_VARS)
 
 PYTHONPATH_VAR = "PYTHONPATH"
 
@@ -55,14 +74,16 @@ class ExternalNetworkBlocked(RuntimeError):
 def secret_env_names(environ: Mapping[str, Any]) -> tuple[str, ...]:
     """Имена переменных окружения, значения которых считаются секретами.
 
-    Кроме имени по умолчанию учитывается имя, на которое ссылается
-    `AIMEDIA_POLZA_API_KEY_ENV`: при экспортированном ключе-алиасе оно тоже
-    секретно.
+    Кроме имён по умолчанию учитываются имена-алиасы из каждого локатора
+    (`AIMEDIA_POLZA_API_KEY_ENV`, `AIMEDIA_OPENROUTER_API_KEY_ENV`): при
+    экспортированном ключе-алиасе он тоже секретен. Из значения локатора читается
+    только имя переменной; пустые и повторяющиеся алиасы не дают дублей.
     """
     names = list(SECRET_ENV_VARS)
-    aliased = environ.get(API_KEY_ENV_LOCATOR)
-    if isinstance(aliased, str) and aliased.strip() and aliased.strip() not in names:
-        names.append(aliased.strip())
+    for locator in API_KEY_ENV_LOCATORS:
+        aliased = environ.get(locator)
+        if isinstance(aliased, str) and aliased.strip() and aliased.strip() not in names:
+            names.append(aliased.strip())
     return tuple(names)
 
 
@@ -80,6 +101,23 @@ def scrub_secret_env(environ: MutableMapping[str, Any]) -> tuple[str, ...]:
     return tuple(removed)
 
 
+def scrub_proxy_env(environ: MutableMapping[str, Any]) -> tuple[str, ...]:
+    """Удалить proxy-переменные из окружения во всех вариантах регистра.
+
+    Сравнение выполняется по имени ключа: URL, userinfo и credentials значений не
+    читаются и не печатаются. Возвращаются только имена удалённых переменных,
+    поэтому результат можно логировать. Удаление NO_PROXY вместе с остальными
+    делает окружение детерминированным; прямой loopback HTTP без proxy продолжает
+    работать.
+    """
+    removed: list[str] = []
+    for name in list(environ):
+        if str(name).upper() in _PROXY_ENV_NAMES_UPPER:
+            del environ[name]
+            removed.append(name)
+    return tuple(removed)
+
+
 def _guard_pythonpath(env: Mapping[str, Any]) -> str:
     existing = env.get(PYTHONPATH_VAR)
     parts = [part for part in str(existing).split(os.pathsep) if part] if existing else []
@@ -91,11 +129,13 @@ def _guard_pythonpath(env: Mapping[str, Any]) -> str:
 def child_process_env(environ: Mapping[str, Any] | None = None) -> dict[str, str]:
     """Окружение дочернего процесса тестов.
 
-    Секреты удалены, а `PYTHONPATH` дополнен каталогом guard, поэтому
-    `sitecustomize.py` установит сетевой guard в каждом Python-ребёнке.
+    Секреты и proxy-переменные удалены, а `PYTHONPATH` дополнен каталогом guard,
+    поэтому `sitecustomize.py` установит сетевой guard в каждом Python-ребёнке.
+    Возвращается новая mapping: переданное окружение родителя не мутируется.
     """
     env = dict(os.environ if environ is None else environ)
     scrub_secret_env(env)
+    scrub_proxy_env(env)
     env[PYTHONPATH_VAR] = _guard_pythonpath(env)
     return env
 

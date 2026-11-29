@@ -37,6 +37,21 @@ def test_later_success_does_not_mask_earlier_failure() -> None:
     assert quality.overall_exit_code([failed, succeeded]) == 7
 
 
+def test_run_checks_preserves_raw_seven_when_next_check_succeeds() -> None:
+    """Контролируемая дочерняя проверка 7 затем 0: сырой 7 сохранён harness.
+
+    Последний успех не скрывает предыдущий отказ: обе проверки выполняются
+    реальными дочерними процессами, а итоговый код остаётся 7.
+    """
+    checks = [
+        quality.Check("child-fails-7", [sys.executable, "-c", "raise SystemExit(7)"]),
+        quality.Check("child-succeeds-0", [sys.executable, "-c", "raise SystemExit(0)"]),
+    ]
+    results = quality.run_checks(checks, cwd=REPO_ROOT)
+    assert [result.exit_code for result in results] == [7, 0]
+    assert quality.overall_exit_code(results) == 7
+
+
 def test_missing_required_suite_is_failure(tmp_path: Path) -> None:
     assert quality.find_missing_suites(tmp_path) == list(quality.REQUIRED_SUITES)
 

@@ -6,10 +6,13 @@
    любому не-loopback адресу. Это не pytest-маркер: он не может быть снят
    отдельным тестом «на всякий случай». Guard ставится до collection и
    распространяется на Python-потомков через каталог `tests/offline`.
-2. **Изоляция секретов.** Реальные значения ключей удаляются из окружения
-   тестового процесса до collection, а затем из окружения каждого теста, чтобы
-   ни импорт тестового модуля, ни сам тест не зависели от экспортированного
-   ключа разработчика (включая имя-алиас из `AIMEDIA_POLZA_API_KEY_ENV`).
+   Унаследованные proxy-переменные удаляются той же политикой: proxy на loopback
+   обходил guard через разрешённый локальный relay.
+2. **Изоляция секретов.** Реальные значения ключей Polza и OpenRouter удаляются
+   из окружения тестового процесса до collection, а затем из окружения каждого
+   теста, чтобы ни импорт тестового модуля, ни сам тест не зависели от
+   экспортированного ключа разработчика (включая имена-алиасы из
+   `AIMEDIA_POLZA_API_KEY_ENV` и `AIMEDIA_OPENROUTER_API_KEY_ENV`).
 """
 
 from __future__ import annotations
@@ -34,13 +37,16 @@ if str(_SUPPORT_DIR) not in sys.path:
     sys.path.insert(0, str(_SUPPORT_DIR))
 
 from offline_policy import (  # noqa: E402
+    PROXY_ENV_VARS,
     ensure_socket_guard,
+    scrub_proxy_env,
     scrub_secret_env,
     secret_env_names,
 )
 
-# Секреты удаляются до collection.
+# Секреты и proxy-переменные удаляются до collection.
 scrub_secret_env(os.environ)
+scrub_proxy_env(os.environ)
 ensure_socket_guard()
 
 
@@ -56,11 +62,16 @@ def _block_external_network() -> Iterator[None]:
 
 
 @pytest.fixture(autouse=True)
-def _scrub_secret_env(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Удалить секретные переменные окружения из тестового процесса.
+def _scrub_secret_and_proxy_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Удалить секреты и proxy-переменные из окружения каждого теста.
 
-    Имена берутся из актуального окружения, поэтому алиас, заданный через
-    `AIMEDIA_POLZA_API_KEY_ENV`, тоже очищается.
+    Имена берутся из актуального окружения, поэтому алиасы, заданные через
+    `AIMEDIA_POLZA_API_KEY_ENV` и `AIMEDIA_OPENROUTER_API_KEY_ENV`, тоже
+    очищаются. Proxy-имена сравниваются без учёта регистра. Восстановление
+    окружения выполняет pytest monkeypatch.
     """
     for name in secret_env_names(os.environ):
         monkeypatch.delenv(name, raising=False)
+    for name in list(os.environ):
+        if str(name).upper() in PROXY_ENV_VARS:
+            monkeypatch.delenv(name, raising=False)

@@ -100,20 +100,22 @@ def find_missing_suites(root: Path, suites: tuple[str, ...] = REQUIRED_SUITES) -
 
 
 def sanitize_process_env() -> tuple[str, ...]:
-    """Удалить секреты из окружения harness до запуска любых дочерних проверок.
+    """Удалить секреты и proxy из окружения harness до запуска дочерних проверок.
 
-    Возвращает только имена удалённых переменных: их безопасно печатать, значения
-    не читаются и не логируются.
+    Имена берутся из общей политики `tests/offline/offline_policy.py` без копии
+    списков. Возвращаются только имена удалённых переменных: их безопасно
+    печатать, значения не читаются и не логируются.
     """
-    return offline_policy.scrub_secret_env(os.environ)
+    removed = offline_policy.scrub_secret_env(os.environ)
+    return removed + offline_policy.scrub_proxy_env(os.environ)
 
 
 def run_check(check: Check, *, cwd: Path) -> CheckResult:
     """Запустить команду без shell и вернуть её сырой exit code.
 
-    Окружение ребёнка строится через общую политику: секреты удалены, а
-    `PYTHONPATH` дополнен каталогом offline-guard, поэтому Python-потомки
-    проверок тоже запрещают внешнюю сеть.
+    Окружение ребёнка строится через общую политику: секреты и proxy-переменные
+    удалены, а `PYTHONPATH` дополнен каталогом offline-guard, поэтому
+    Python-потомки проверок тоже запрещают внешнюю сеть.
     """
     started = time.monotonic()
     completed = subprocess.run(

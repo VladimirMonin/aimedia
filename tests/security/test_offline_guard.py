@@ -6,6 +6,10 @@ In-process guard проверяется напрямую, а распростр�
 подключении. Loopback разрешён, поэтому отдельный тест поднимает реальный
 локальный HTTP-сервер и доказывает, что эмулятор provider не сломан.
 
+Унаследованный proxy env закрыт отдельным регрессом: собственный loopback relay
+считает обращения и никогда ничего не пересылает, а guarded-ребёнок обязан
+заблокировать внешнюю цель (`audit-target.invalid`) до любого обращения к relay.
+
 Честная граница: покрыты Python-процессы, запущенные этим же интерпретатором и
 унаследовавшие `PYTHONPATH`. Произвольный внешний бинарник (`curl`, `git`) guard не
 перехватывает — для него нужна изоляция уровня ОС.
@@ -13,26 +17,31 @@ In-process guard проверяется напрямую, а распростр�
 
 from __future__ import annotations
 
+import importlib.util
+import os
 import socket
 import subprocess
 import sys
 import threading
+from collections.abc import Mapping
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
-from offline_policy import child_process_env
+from offline_policy import child_process_env, scrub_proxy_env
 
 TIMEOUT_SECONDS = 60
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
-def _run_python(code: str, *, cwd: Path) -> subprocess.CompletedProcess[str]:
+def _run_python(
+    code: str, *, cwd: Path, environ: Mapping[str, object] | None = None
+) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         [sys.executable, "-c", code],
         cwd=str(cwd),
-        env=child_process_env(),
+        env=child_process_env(environ),
         capture_output=True,
         text=True,
         encoding="utf-8",
@@ -40,6 +49,18 @@ def _run_python(code: str, *, cwd: Path) -> subprocess.CompletedProcess[str]:
         shell=False,
         timeout=TIMEOUT_SECONDS,
     )
+
+
+def _load_conftest_fresh() -> object:
+    """Импортировать `tests/conftest.py` заново, как при старте pytest."""
+    spec = importlib.util.spec_from_file_location(
+        "conftest_proxy_probe", REPO_ROOT / "tests" / "conftest.py"
+    )
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules["conftest_proxy_probe"] = module
+    spec.loader.exec_module(module)
+    return module
 
 
 def test_external_connect_is_blocked() -> None:
@@ -161,15 +182,132 @@ def test_child_process_can_reach_loopback_emulator(tmp_path: Path) -> None:
     assert "BODY loopback-emulator-ok" in result.stdout
 
 
-def test_child_process_env_does_not_mutate_parent(monkeypatch: pytest.MonkeyPatch) -> None:
-    """`child_process_env` возвращает копию и не меняет окружение родителя."""
-    import os
+class _RelayHandler(BaseHTTPRequestHandler):
+    """Собственный loopback relay: считает обращения и никогда не пересылает наружу.
 
-    monkeypatch.setenv("POLZA_API_KEY", "sk-canary-parent-scope")
-    before = dict(os.environ)
-    env = child_process_env()
+    Тело ответа — константа; исходящих запросов handler не делает, поэтому даже
+    при отказе политики тест сам не может обратиться к внешней сети.
+    """
+
+    relay_count = 0
+
+    def do_GET(self) -> None:  # noqa: N802 - имя задано базовым классом
+        type(self).relay_count += 1
+        body = b"relay-hit-without-forwarding"
+        self.send_response(200)
+        self.send_header("Content-Type", "text/plain; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, format: str, *args: object) -> None:  # noqa: A002 - сигнатура базового класса
+        return
+
+
+def test_child_process_inherited_proxy_cannot_reach_relay(tmp_path: Path) -> None:
+    """Унаследованный proxy env не обходит guard через разрешённый loopback relay.
+
+    Регресс инцидента: guarded-процесс с proxy env указывал на локальный relay и
+    запрашивал внешнюю цель через разрешённый loopback. Synthetic proxy env ведёт
+    на собственный handler этого теста; после sanitation ребёнок обращается к
+    `http://audit-target.invalid/`, guard блокирует внешний hostname, а relay
+    получает ноль запросов и ничего не пересылает.
+    """
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _RelayHandler)
+    server.daemon_threads = True
+    _RelayHandler.relay_count = 0
+    port = server.server_address[1]
+    relay_url = f"http://127.0.0.1:{port}/"
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    parent = dict(os.environ)
+    parent.update(
+        {
+            "http_proxy": relay_url,
+            "HTTPS_PROXY": relay_url,
+            "ALL_PROXY": relay_url,
+            "NO_PROXY": "excluded.invalid",
+        }
+    )
+    try:
+        code = (
+            "import urllib.request\n"
+            "urllib.request.urlopen('http://audit-target.invalid/', timeout=10)\n"
+            "print('FETCHED')\n"
+        )
+        result = _run_python(code, cwd=tmp_path, environ=parent)
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=TIMEOUT_SECONDS)
+
+    assert result.returncode != 0
+    assert "ExternalNetworkBlocked" in result.stderr
+    assert "FETCHED" not in result.stdout
+    assert _RelayHandler.relay_count == 0
+
+
+def test_scrub_proxy_env_removes_case_variants_and_returns_names_only() -> None:
+    """Proxy-переменные удаляются по имени ключа во всех вариантах регистра.
+
+    URL, userinfo и credentials значений не читаются и не возвращаются:
+    результат содержит только имена удалённых переменных, а безопасные
+    config/data settings остаются на месте.
+    """
+    environ: dict[str, object] = {
+        "HTTP_PROXY": "http://user:secret@127.0.0.1:9/never-read",
+        "https_proxy": "http://user:secret@127.0.0.1:9/never-read",
+        "All_Proxy": "http://user:secret@127.0.0.1:9/never-read",
+        "nO_pRoXy": "excluded.invalid",
+        "AIMEDIA_CONFIG": "settings.toml",
+    }
+    removed = scrub_proxy_env(environ)
+    assert sorted(removed) == sorted(["HTTP_PROXY", "https_proxy", "All_Proxy", "nO_pRoXy"])
+    assert all("secret" not in name for name in removed)
+    assert environ == {"AIMEDIA_CONFIG": "settings.toml"}
+
+
+def test_conftest_scrubs_proxy_env_before_collection(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Импорт `conftest` удаляет proxy-переменные до collection.
+
+    Это тот же момент, в который pytest подключает conftest: наследованный proxy
+    не доживает ни до импорта тестовых модулей, ни до запуска проверок.
+    """
+    monkeypatch.setenv("HTTP_PROXY", "http://proxy-canary.invalid:3128")
+    monkeypatch.setenv("https_proxy", "http://proxy-canary.invalid:3128")
+
+    _load_conftest_fresh()
+
+    assert "HTTP_PROXY" not in os.environ
+    assert "https_proxy" not in os.environ
+
+
+def test_child_process_env_does_not_mutate_parent() -> None:
+    """`child_process_env` возвращает копию: запрещённые имена удалены, parent неизменён.
+
+    Synthetic parent mapping содержит proxy и ключи обоих провайдеров: в child они
+    обязаны отсутствовать, а переданная mapping — остаться без изменений.
+    """
+    parent = {
+        "POLZA_API_KEY": "sk-canary-parent-scope",
+        "OPENROUTER_API_KEY": "sk-or-canary-parent-scope",
+        "http_proxy": "http://127.0.0.1:9/never-read",
+        "HTTPS_PROXY": "http://127.0.0.1:9/never-read",
+        "NO_PROXY": "excluded.invalid",
+    }
+    before = dict(parent)
+    env = child_process_env(parent)
     assert env["PYTHONPATH"].split(os.pathsep)[0] == str(
         Path(__file__).resolve().parent.parent / "offline"
     )
-    assert "POLZA_API_KEY" not in env
-    assert dict(os.environ) == before
+    for name in (
+        "POLZA_API_KEY",
+        "OPENROUTER_API_KEY",
+        "http_proxy",
+        "HTTPS_PROXY",
+        "NO_PROXY",
+    ):
+        assert name not in env
+    assert parent == before
