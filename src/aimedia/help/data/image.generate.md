@@ -21,6 +21,15 @@ aimedia image generate --prompt-file base.md --prompt "Full body" --prompt-file 
 managed `outputs/<job_id>`. Нет скрытой второй копии; no-clobber suffix при конфликте.
 `--keep-original` сохраняет отдельный ORIGINAL. `--name` — безопасное базовое имя.
 
+`--native-format gif` — отдельный control F1: анимация сохраняется как есть
+(все кадры, durations, loop; loop=0 — бесконечный цикл), без локальной
+raster-конвертации. `--format` рядом с ним несовместим — отказ до POST;
+`--image` тоже отклоняется до POST (сервер отвергает анимированный GIF с
+reference images — LIVE_VERIFIED G1). Живая гифка подтверждена пробами G2/G3
+(LIVE_VERIFIED: 9 кадров × 200 мс, loop=0); сохранение анимации проверено
+offline-тестами (OFFLINE_TESTED). Кадро-контролы Polza не поддерживает
+(frame_count/frame_duration_ms отправлялись в G3 и проигнорированы).
+
 Новый запрос создаёт один результат; `--max-images` поддерживает только 1 в
 текущих bindings. Несколько выходных images одного запроса отложены. Batch
 отдельных Jobs и несколько входных `--image` остаются доступными.

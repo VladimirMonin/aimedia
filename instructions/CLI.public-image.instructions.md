@@ -48,6 +48,16 @@ CLI не выполняет HTTP/ORM запросы напрямую и не р�
   preflight выполняется до POST. --keep-original — отдельная роль, no-clobber.
   --format имеет parser choices png/jpeg/webp/jpg: иной формат — 2 без Job;
   предметная validation по-прежнему выполняется после CREATED (D03).
+  `--native-format` (**NEW**, F1/F1-GIF, 29.11.2026) — отдельный явный control
+  native-сохранения: parser choices только `gif`, отсутствие опции и явное
+  значение различаются (без опции прежний default локального формата не трогает
+  native output). Явный `--format` рядом с `--native-format` — локальный отказ
+  `INVALID_PARAMETER_VALUE` (exit 3) до POST и без Job; native policy передаётся
+  в application как `final_format=GIF` + `output_format="gif"` + `animation=true`
+  (wire-поля G2/G3). Сочетание native format с references/edit mode — отказ
+  `UNSUPPORTED_CAPABILITY` до POST (маршрут Polza Media v1, живая проба G1:
+  гифка+images отклоняется сервером); правило живёт в registry validator,
+  предметная validation — после CREATED (D03).
 - Help/version/models/providers/history/costs/config не требуют ключа или API.
   History читает snapshots без текущего resolver; show даёт абсолютные locators
   managed copies после удаления исходника и не требует присутствия каждого файла:

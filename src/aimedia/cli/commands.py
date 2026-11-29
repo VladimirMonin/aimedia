@@ -156,7 +156,22 @@ def prepare(
     final_format: str | None,
     max_images: int,
     seed: int | None,
+    native_format: str | None = None,
 ) -> PreparedImage:
+    """Собрать запрос; native policy (F1) передаётся в application явно.
+
+    `--native-format` отделён от локального `--format`: native-формат сохраняется
+    как есть (без raster-конвертации), поэтому явный `--format` рядом с ним —
+    локальный отказ до POST и без Job. Отсутствие опции и явное значение
+    различаются: без `--native-format` прежний default локального формата
+    остаётся прежним и не трогает native output.
+    """
+    if native_format is not None and final_format is not None:
+        raise InvalidParameterValueError(
+            "Сочетание --native-format с --format не поддерживается: native-формат "
+            "сохраняется как есть, без локальной raster-конвертации.",
+            details={"parameter": "--native-format"},
+        )
     compiled = PromptCompiler().compile(sources, logger=local(ctx).logger)
     snapshots = snapshot_reference_images(images, logger=local(ctx).logger)
     canonical = model
@@ -166,6 +181,7 @@ def prepare(
         pass
     if final_format == "jpg":
         final_format = "jpeg"
+    native_gif = native_format == "gif"
     return PreparedImage(
         ImageGenerationRequest(
             provider=ProviderRef(id=ctx.obj["provider"]),
@@ -176,7 +192,11 @@ def prepare(
             aspect_ratio=aspect_ratio,
             quality=quality,
             background=background,
-            final_format=FinalFormat(final_format) if final_format else None,
+            final_format=FinalFormat.GIF
+            if native_gif
+            else (FinalFormat(final_format) if final_format else None),
+            output_format="gif" if native_gif else None,
+            animation=True if native_gif else None,
             max_images=max_images,
             seed=seed,
         ),
@@ -199,6 +219,7 @@ def image_generate(
     final_format: Annotated[
         Literal["png", "jpeg", "webp", "jpg"] | None, typer.Option("--format")
     ] = None,
+    native_format: Annotated[Literal["gif"] | None, typer.Option("--native-format")] = None,
     max_images: Annotated[int, typer.Option("--max-images", min=1)] = 1,
     seed: Annotated[int | None, typer.Option("--seed")] = None,
     out: Annotated[Path | None, typer.Option("--out")] = None,
@@ -227,6 +248,7 @@ def image_generate(
         final_format=final_format,
         max_images=max_images,
         seed=seed,
+        native_format=native_format,
     )
 
     async def run() -> Job:

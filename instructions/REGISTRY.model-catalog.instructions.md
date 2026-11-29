@@ -151,17 +151,30 @@ Registry v0.1 различает только:
   (`aimedia-api-spike-r0`, ревью PASS): exact IDs, pin, async, `data[{url}]` на
   s3.polza.ai, точный `cost_rub`. Статус active (W3); живьём проверено 29.11.2026:
   text-to-image (P01/P02, job 193 Sunburst), один референс (P03 Sunburst,
-  job 194 Flare) и GIF text-to-image (G2); gif+reference отклонён сервером,
-  кадро-контролы неизвестны. `input.quality=low` принят пробой **без echo** —
+  job 194 Flare) и GIF text-to-image (G2/G3, Sunburst, LIVE_VERIFIED: настоящая
+  анимация 9 кадров × 200 мс, loop=0); gif+reference отклонён сервером (G1,
+  LIVE_VERIFIED отказа «Для анимированного GIF недоступен параметр images»).
+  Кадро-контролы: `frame_count`/`frame_duration_ms` отправлялись в G3 и были
+  проигнорированы (пришло 9×200) — в binding/CLI они не включаются, фиксируются
+  только документально; у Flare гифка live не пробовалась (documented).
+  `input.quality=low` принят пробой **без echo** —
   применение значений не доказано; `background`/`aspect_ratio` (15 значений,
   включая вне archived-DTO) — декларации каталога, live не пробовались. Оба
   controls опциональны без неявного default: None — поле не отправляется, server
-  default не перезаписывается. Лимит prompt каталогом 2.6 не объявлен:
+  default не перезаписывается. Native-выход F1-GIF объявлен теми же bindings:
+  `output_format` enum `[png, jpeg, webp, gif]` и `animation: boolean default
+  false` (каталог 2.6, public GET 2026-11-29) — оба опциональны без неявного
+  default; `animation` проверяется `_validate_boolean_parameter`, `output_format`
+  сверяется с enum модели (model-declared enum поверх archived-снапшота схемы).
+  Гиф-ветка отправляет ровно wire-поля проб G2/G3 (`output_format=gif`,
+  `animation=true`) плюс production `max_images=1`; гифка+images — локальный
+  отказ до POST (`_validate_animated_gif_inputs`, только маршрут Polza Media v1).
+  Лимит prompt каталогом 2.6 не объявлен:
   `max_chars` отсутствует (`None`), 20000 не подставляется. Тариф — только
   `per_million`-ставки (documentation, источник и дата в verification);
   MIE price-filter к этим маршрутам не применяется. Допустимые значения
-  quality/background/aspect_ratio для 2.6 берутся из enum `ParameterSpec`
-  модели; у MIE-моделей quality/background по-прежнему не заявлены.
+  quality/background/aspect_ratio/output_format для 2.6 берутся из enum
+  `ParameterSpec` модели; у MIE-моделей quality/background по-прежнему не заявлены.
   Регрессии — `tests/contracts/test_gpt26_bindings.py`.
 - GPT Image 2.5 — отдельные `gpt-image-2-5-sunburst` / `gpt-image-2-5-flare` →
   `openai/gpt-image-2.5-sunburst` / `openai/gpt-image-2.5-flare`, fixed MIE,

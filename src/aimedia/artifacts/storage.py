@@ -17,6 +17,8 @@
 - формат и MIME определяются фактическими байтами, а не подсказкой `source_mime_type`
   и не расширением; роль `ORIGINAL` сохраняет исходные байты без конвертации, FINAL
   использует `final_format`, а при его отсутствии — фактический формат источника;
+  GIF (F1-GIF) публикуется только native-байтами через bounded-валидацию
+  `aimedia.artifacts.gif`, включая метаданные frames/durations/loop;
 - метаданные описывают конечные опубликованные байты (размер, SHA-256, размеры,
   alpha, ownership); при отказе декодирования/кодирования/записи/публикации
   `Artifact` не возвращается, потому что ложный артефакт опаснее ошибки.
@@ -36,6 +38,7 @@ from aimedia.artifacts.events import (
     log_artifact_converted,
     log_artifact_saved,
 )
+from aimedia.artifacts.gif import is_gif_container, prepare_animated_gif
 from aimedia.artifacts.image import PreparedImage, convert_image, prepare_image
 from aimedia.artifacts.output import PublishedOutput, _output_directory, publish_output
 from aimedia.artifacts.redirects import has_redirect
@@ -57,6 +60,7 @@ _EXTENSION_BY_FINAL: dict[FinalFormat, str] = {
     FinalFormat.PNG: "png",
     FinalFormat.JPEG: "jpeg",
     FinalFormat.WEBP: "webp",
+    FinalFormat.GIF: "gif",
 }
 
 
@@ -205,9 +209,20 @@ class PillowArtifactStorage:
 
         `ORIGINAL` и FINAL без явного формата сохраняют исходный контейнер;
         FINAL с форматом конвертируется в него (включая no-op, когда формат уже
-        совпадает).
+        совпадает). Native-ветка F1-GIF: запрошенный GIF и исходный GIF-контейнер
+        в роли ORIGINAL проходят bounded-валидацию `aimedia.artifacts.gif` и
+        сохраняются как есть — без перекодирования и без первого кадра вместо
+        анимации.
         """
-        if role is ArtifactRole.ORIGINAL or final_format is None:
+        if final_format is FinalFormat.GIF:
+            return prepare_animated_gif(content)
+        if role is ArtifactRole.ORIGINAL:
+            # ORIGINAL сохраняет проверенный исходный контейнер: GIF-анимация —
+            # native-байтами (F1-GIF), raster — прежней проверкой `prepare_image`.
+            if is_gif_container(content):
+                return prepare_animated_gif(content)
+            return prepare_image(content)
+        if final_format is None:
             return prepare_image(content)
         return convert_image(content, final_format=final_format)
 
@@ -327,7 +342,7 @@ class PillowArtifactStorage:
         диагностику/отчёты. Безопасное событие `artifact_cleanup_failed` пишется по
         этому флагу, но сам путь в запись не попадает.
         """
-        return {
+        metadata = {
             "ownership": ownership,
             "width": prepared.width,
             "height": prepared.height,
@@ -337,3 +352,9 @@ class PillowArtifactStorage:
             "alpha_flattened": prepared.alpha_flattened,
             "temp_cleanup_failed": published.cleanup_failed_temp_path is not None,
         }
+        if prepared.animation is not None:
+            # F1-GIF: фактические кадры/durations/loop сохранённой анимации.
+            metadata["frames"] = prepared.animation.frames
+            metadata["frame_durations_ms"] = list(prepared.animation.frame_durations_ms)
+            metadata["loop"] = prepared.animation.loop
+        return metadata

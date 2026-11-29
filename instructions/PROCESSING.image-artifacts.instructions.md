@@ -1,7 +1,7 @@
 ---
 applyTo: "src/aimedia/artifacts/**,src/aimedia/application/artifact_finalization.py,src/aimedia/application/inputs/archive.py,tests/integration/test_artifact_*.py,tests/integration/test_managed_inputs.py,tests/integration/test_manual_managed_backup.py,tests/integration/test_output_collisions.py,tests/security/test_output_names.py"
 name: "PROCESSING.ImageArtifacts"
-description: "Читай при изменении image artifact storage/finalization и managed-копий входов: декодирование PNG/JPEG/WebP, managed и --out пути, no-clobber публикация, ошибки, согласованность файлов с Job history и инвариант managed-копий reference images (CN-01: schema v2 и файловый шов; без полного E07/CLI)."
+description: "Читай при изменении image artifact storage/finalization и managed-копий входов: декодирование PNG/JPEG/WebP, native GIF (F1-GIF), managed и --out пути, no-clobber публикация, ошибки, согласованность файлов с Job history и инвариант managed-копий reference images (CN-01: schema v2 и файловый шов; без полного E07/CLI)."
 ---
 
 # PROCESSING — Локальные image artifacts
@@ -26,6 +26,20 @@ managed-файлов. Порт `ArtifactStorage` возвращает Artifact �
   JPEG накладывает её на белый фон и отмечает `alpha_flattened`. `ORIGINAL`
   сохраняет проверенный исходный контейнер отдельно от `FINAL`; повторный
   provider submit при локальном отказе запрещён.
+- GIF (F1-GIF, волна А от 29.11.2026) публикуется **только native-байтами** через
+  bounded-валидацию `artifacts/gif.py` (`prepare_animated_gif`): cap числа кадров
+  `MAX_ANIMATION_FRAMES=64` и суммарных decoded pixels
+  `MAX_ANIMATION_TOTAL_PIXELS=64_000_000`, полный декод каждого кадра, концевой
+  маркер GIF, метаданные `frames`/`frame_durations_ms`/`loop` (`0` = бесконечный
+  цикл, отсутствие = один проигрыш) в `Artifact.metadata`. `prepare_image`/
+  конвертация для этой ветки обходятся; перекодирование с потерей timing и
+  первый кадр вместо анимации запрещены, `convert_image` в GIF отклоняется.
+  Слишком большая или повреждённая анимация — типизированный отказ без
+  повторного submit. Ветка выбирается явной native policy (`final_format=GIF`);
+  для `ORIGINAL` GIF-контейнер идёт той же веткой (исходная анимация сохраняется
+  как есть), FINAL без явной политики по-прежнему отклоняет GIF. Расширение
+  `gif` входит в allowlist no-clobber publisher; остальные guards (temp+fsync,
+  эксклюзивное имя, SHA/size, redirects) не меняются.
 - Относительный managed `local_path` имеет форму `outputs/<job_id>/<file>`;
   внешний пользовательский путь абсолютен. Отклоняй `..`, выход за root и
   symlink/junction в существующих компонентах. Одновременная враждебная подмена

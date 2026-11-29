@@ -36,11 +36,16 @@ class FinalFormat(StrEnum):
 
     Отделён от provider output: локальный WebP не означает native WebP модели,
     а alias `jpg` нормализуется в `jpeg` на границе CLI (решение baseline D08).
+    `GIF` (F1-GIF) — не raster-конвертация, а native-сохранение анимации как есть
+    (все кадры, durations, loop); доступен только через явный control
+    `--native-format`, опция `--format` его не принимает, и локальная
+    raster-конвертация для него запрещена.
     """
 
     PNG = "png"
     JPEG = "jpeg"
     WEBP = "webp"
+    GIF = "gif"
 
 
 class JobRequest(DomainModel):
@@ -80,9 +85,12 @@ class ImageGenerationRequest(JobRequest):
     complexity: str | None = None
 
     # Финальный локальный формат (CLI `--format`) и, отдельно, параметр output
-    # provider. Совпадать они не обязаны.
+    # provider. Совпадать они не обязаны. `animation` (F1-GIF) — устойчивый
+    # boolean control провайдера: `None` означает «не выбран», неявный default
+    # (`false` у каталога 2.6) не подставляется и поле не отправляется.
     final_format: FinalFormat | None = None
     output_format: str | None = None
+    animation: bool | None = None
 
     seed: int | None = None
     max_images: int = Field(default=1, ge=1)

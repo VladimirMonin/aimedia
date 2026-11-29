@@ -141,13 +141,37 @@ def _validate(
     _validate_enum_parameter(parameters, "background", request.background)
     _validate_enum_parameter(parameters, "complexity", request.complexity)
     _validate_enum_parameter(parameters, "output_format", request.output_format)
+    _validate_boolean_parameter(parameters, "animation", request.animation)
     _validate_numeric_parameter(parameters, "seed", request.seed)
 
     _validate_prompt(effective, request)
     _validate_reference_images(effective, len(request.images))
+    _validate_animated_gif_inputs(effective, request)
     _validate_image_formats(effective, request)
     _validate_max_images(effective, request.max_images)
     _validate_gpt_mie_settings(effective, request)
+
+
+def _validate_animated_gif_inputs(
+    effective: EffectiveModelDefinition, request: ImageGenerationRequest
+) -> None:
+    """Exact rule F1-GIF: анимированный GIF — только text-only, без reference images.
+
+    Основание — живая проба G1 (29.11.2026): сервер отвергает комбинацию
+    анимированного GIF с параметром images. Правило принадлежит явному маршруту
+    Polza Media v1 и проверяется до submit: платный POST с заведомо
+    отвергаемой комбинацией не выполняется.
+    """
+    if effective.api_family is not ApiFamily.POLZA_MEDIA_V1:
+        return
+    if request.output_format != "gif" and request.animation is not True:
+        return
+    if not request.images:
+        return
+    raise UnsupportedCapabilityError(
+        "Анимированный GIF генерируется только по text prompt: reference images не поддерживаются.",
+        details={"parameter": "--image"},
+    )
 
 
 def _validate_gpt_mie_settings(
@@ -280,6 +304,37 @@ def _validate_numeric_parameter(
         raise InvalidParameterValueError(
             f"Значение {value!r} для параметра {name!r} больше допустимого {spec.max!r}.",
             details={"parameter": name, "value": value, "max": spec.max},
+        )
+
+
+def _validate_boolean_parameter(
+    parameters: Mapping[str, ParameterSpec],
+    name: str,
+    value: bool | None,
+) -> None:
+    """Сверить boolean control с объявленным параметром модели (F1-GIF: `animation`).
+
+    Зеркало `_validate_numeric_parameter`: отсутствие объявленного параметра —
+    `UNSUPPORTED_PARAMETER`, не boolean-тип не получает выдуманного приведения,
+    required без default требует явного значения.
+    """
+    spec = parameters.get(name)
+    if value is None:
+        if spec is not None and spec.required and spec.default is None:
+            raise InvalidParameterValueError(
+                f"Обязательный параметр {name!r} отсутствует.",
+                details={"parameter": name, "required": True},
+            )
+        return
+    if spec is None:
+        raise UnsupportedParameterError(
+            f"Параметр {name!r} не объявлен моделью.",
+            details={"parameter": name},
+        )
+    if spec.type is not ParameterType.BOOLEAN:
+        raise UnsupportedParameterError(
+            f"Параметр {name!r} модели не является boolean.",
+            details={"parameter": name, "type": spec.type.value},
         )
 
 

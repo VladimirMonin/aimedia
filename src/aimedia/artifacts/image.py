@@ -33,10 +33,14 @@ from __future__ import annotations
 import warnings
 from dataclasses import dataclass
 from io import BytesIO
+from typing import TYPE_CHECKING
 
 from PIL import Image, UnidentifiedImageError
 
 from aimedia.domain.requests import FinalFormat
+
+if TYPE_CHECKING:
+    from aimedia.artifacts.gif import AnimationFacts
 
 PNG_MIME_TYPE = "image/png"
 JPEG_MIME_TYPE = "image/jpeg"
@@ -109,6 +113,8 @@ class PreparedImage:
     байтов, а не перенесены из намерения. `converted` различает перекодирование и
     сохранение исходных валидных байтов в том же формате; `alpha_flattened`
     сигнализирует ожидаемую потерю прозрачности при конвертации в JPEG.
+    `animation` заполняет только native-ветка GIF (F1-GIF, `aimedia.artifacts.gif`):
+    фактические кадры, durations и loop сохранённой анимации.
     """
 
     data: bytes
@@ -119,6 +125,7 @@ class PreparedImage:
     height: int
     converted: bool
     alpha_flattened: bool
+    animation: AnimationFacts | None = None
 
 
 def _check_input_limits(data: bytes, *, max_bytes: int, max_pixels: int) -> None:
@@ -176,7 +183,13 @@ def convert_image(
 
     Границы аргументов проверяются здесь, а не у вызывающей стороны, чтобы
     нулевой лимит не превратился в молчаливое «любой размер допустим».
+    GIF сюда не перекодируется: анимация сохраняется только native-байтами
+    через `aimedia.artifacts.gif` (F1-GIF).
     """
+    if final_format is FinalFormat.GIF:
+        raise ImageConversionError(
+            "GIF не перекодируется локально: анимация сохраняется только native-байтами."
+        )
     _check_input_limits(data, max_bytes=max_bytes, max_pixels=max_pixels)
 
     image, source_format = _decode_source(data, max_pixels=max_pixels)

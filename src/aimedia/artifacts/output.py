@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Literal
 
 Ownership = Literal["managed", "user_output"]
-_ALLOWED_EXTENSIONS = frozenset({"png", "jpg", "jpeg", "webp"})
+_ALLOWED_EXTENSIONS = frozenset({"png", "jpg", "jpeg", "webp", "gif"})
 _RESERVED_NAMES = frozenset({"CON", "PRN", "AUX", "NUL"})
 _RESERVED_DEVICE = re.compile(r"(?:COM|LPT)[1-9\u00b9\u00b2\u00b3]$", re.IGNORECASE)
 _INVALID_NAME_CHARACTERS = frozenset('/\\<>:"|?*')

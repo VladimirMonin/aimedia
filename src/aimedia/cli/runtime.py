@@ -42,6 +42,7 @@ VALUE_OPTIONS = GLOBAL_VALUES | {
     "--quality",
     "--background",
     "--format",
+    "--native-format",
     "--max-images",
     "--seed",
     "--out",

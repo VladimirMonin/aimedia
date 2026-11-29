@@ -770,3 +770,42 @@ def test_final_format_is_not_validated_against_provider_enum() -> None:
 
     validated = validate_model_request(effective, request)
     assert validated.request.final_format is FinalFormat.WEBP
+
+
+def _animated(value: bool | None) -> ImageGenerationRequest:
+    """Запрос с доменным control `animation` (F1-GIF) поверх синтетического base."""
+    return _request().model_copy(update={"animation": value})
+
+
+def test_animation_parameter_requires_declared_boolean_support() -> None:
+    """`animation` (F1-GIF) — параметр модели: без объявленного — отказ до submit."""
+    submits, error = _submit_count_after_validation(_effective(), _animated(True))
+    assert submits == 0
+    assert isinstance(error, UnsupportedParameterError)
+    assert error.details == {"parameter": "animation"}
+
+
+def test_declared_boolean_animation_validates_required_and_optional() -> None:
+    """Boolean принимает явные значения; required без default требует значения."""
+    optional = _effective(
+        parameters={"animation": ParameterSpec(type=ParameterType.BOOLEAN, default=False)}
+    )
+    for value in (True, False):
+        assert validate_model_request(optional, _animated(value)).request.animation is value
+    assert validate_model_request(optional, _animated(None)).request.animation is None
+    required = _effective(
+        parameters={"animation": ParameterSpec(type=ParameterType.BOOLEAN, required=True)}
+    )
+    submits, error = _submit_count_after_validation(required, _animated(None))
+    assert submits == 0
+    assert isinstance(error, InvalidParameterValueError)
+    assert error.details == {"parameter": "animation", "required": True}
+
+
+def test_animation_with_non_boolean_spec_is_refused() -> None:
+    """`animation` у модели без boolean-типа не получает выдуманного приведения типов."""
+    effective = _effective(parameters={"animation": ParameterSpec(type=ParameterType.STRING)})
+    submits, error = _submit_count_after_validation(effective, _animated(True))
+    assert submits == 0
+    assert isinstance(error, UnsupportedParameterError)
+    assert error.details == {"parameter": "animation", "type": "string"}

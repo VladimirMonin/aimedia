@@ -113,15 +113,17 @@ _STABLE_FIELDS = (
     ("quality", "quality"),
     ("background", "background"),
     ("output_format", "output_format"),
+    ("animation", "animation"),
 )
 # Поля, чей допустимый набор заявляет сама модель (enum в ParameterSpec), а не
 # archived ImageInputDto: GPT Image 2.6 каталог (public GET 2026-11-29) объявляет
-# quality auto/low/medium/high/xhigh/max, background auto/transparent/opaque и
-# 15 aspect ratios, включая значения вне archived-снапшота схемы. Значение
-# проверяется против enum модели; `quality` без enum модели — строка Media DTO
-# без выдуманного глобального набора (M1), `background` без enum модели не
-# представим вовсе.
-_MODEL_DECLARED_ENUM_FIELDS = frozenset({"aspect_ratio", "quality", "background"})
+# quality auto/low/medium/high/xhigh/max, background auto/transparent/opaque,
+# output_format png/jpeg/webp/gif и 15 aspect ratios, включая значения вне
+# archived-снапшота схемы (gif подтверждён живой пробой G2/G3 29.11.2026).
+# Значение проверяется против enum модели; `quality` без enum модели — строка
+# Media DTO без выдуманного глобального набора (M1), `background`/`output_format`
+# без enum модели сверяются с archived-снапшотом схемы.
+_MODEL_DECLARED_ENUM_FIELDS = frozenset({"aspect_ratio", "quality", "background", "output_format"})
 # Только неустойчивые скалярные поля ImageInputDto (`docs/Post Media.txt`).
 # URL, вложенные файлы и устойчивые поля разрешаются только через отдельный mapping.
 _OPTION_TYPES: dict[str, type] = {
@@ -337,6 +339,7 @@ def _validate_required_parameters(
         "quality",
         "background",
         "seed",
+        "animation",
         *(_STABLE_SCHEMA_ENUMS),
         *_OPTION_TYPES,
     }
@@ -386,6 +389,9 @@ def _valid_stable_value(name: str, value: object) -> bool:
         return type(value) is int
     if name == "quality":
         return isinstance(value, str)
+    if name == "animation":
+        # F1-GIF: boolean control каталога 2.6 (`animation: boolean default false`).
+        return type(value) is bool
     return isinstance(value, str) and value in _STABLE_SCHEMA_ENUMS[name]
 
 

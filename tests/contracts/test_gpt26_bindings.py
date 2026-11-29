@@ -25,6 +25,8 @@ from aimedia.cli.runtime import redact
 from aimedia.domain import (
     CompiledPrompt,
     ImageGenerationRequest,
+    InputKind,
+    InputRef,
     Job,
     JobStatus,
     ModelRef,
@@ -36,6 +38,7 @@ from aimedia.domain import (
 from aimedia.domain.errors import (
     DomainError,
     InvalidParameterValueError,
+    UnsupportedCapabilityError,
     UnsupportedParameterError,
 )
 from aimedia.logging import REDACTED
@@ -351,3 +354,52 @@ def test_usage_counters_round_trip_history_and_public_json(model: str, remote: s
     assert neighbor["usage"]["raw"]["api_token"] == REDACTED
     assert neighbor["usage"]["raw"]["input_tokens"] == 2
     assert neighbor["error"]["details"]["access_token"] == REDACTED
+
+
+# --- F1-GIF (решение владельца 29.11.2026; живые пробы G1/G2/G3) ------------
+
+
+@pytest.mark.parametrize("model,remote,alias", MODELS)
+def test_animated_gif_native_payload_matches_probe_wire_shape(model: str, remote: str, alias: str):
+    """Гиф-ветка отправляет ровно поля живой пробы G2/G3: output_format=gif + animation=true.
+
+    Кадро-контролы G3 (`frame_count=4`, `frame_duration_ms=400`) сервер
+    проигнорировал (пришло 9×200 мс): в binding/CLI они не включаются, а
+    `max_images=1` добавляет production-путь по CN-05 поверх payload пробы.
+    """
+    expected = {
+        "model": remote,
+        "input": {
+            "prompt": "synthetic robot",
+            "output_format": "gif",
+            "animation": True,
+            "max_images": 1,
+        },
+        "provider": {"only": ["openai"], "allow_fallbacks": False},
+        "async": True,
+    }
+    built = payload(alias, output_format="gif", animation=True)
+    assert built == expected
+    assert list(built) == ["model", "input", "provider", "async"]
+    calls: list[httpx.Request] = []
+    submit(alias, calls, output_format="gif", animation=True)
+    assert len(calls) == 1
+    assert calls[0].content == serialize_media_request(expected)
+    sent = json.loads(calls[0].content)["input"]
+    assert "frame_count" not in sent and "frame_duration_ms" not in sent
+
+
+@pytest.mark.parametrize("model,remote,alias", MODELS)
+def test_animated_gif_with_reference_refused_before_http(model: str, remote: str, alias: str):
+    """Кейс G1: гифка+images запрещена сервером, поэтому локальный отказ до POST."""
+    calls: list[httpx.Request] = []
+    error = submit(
+        alias,
+        calls,
+        output_format="gif",
+        animation=True,
+        images=[InputRef(kind=InputKind.IMAGE, path="ref.png", position=0, mime_type="image/png")],
+    )
+    assert isinstance(error, UnsupportedCapabilityError)
+    assert error.details["parameter"] == "--image"
+    assert calls == []

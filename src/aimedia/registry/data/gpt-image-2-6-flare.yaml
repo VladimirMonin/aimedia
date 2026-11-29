@@ -45,6 +45,14 @@ providers:
         type: enum
         values: [auto, transparent, opaque]
         description: Декларация каталога 2.6; live-пробой не проверялся; None — поле не отправляется, server default не перезаписывается.
+      output_format:
+        type: enum
+        values: [png, jpeg, webp, gif]
+        description: "Каталог 2.6 (public GET 2026-11-29) объявляет png/jpeg/webp/gif. Живых gif-проб Flare не было (гиф-пробы G1–G3 29.11.2026 выполнялись на Sunburst) — декларация каталога, не проверено живьём. None — поле не отправляется, server default не перезаписывается."
+      animation:
+        type: boolean
+        default: false
+        description: "Каталог 2.6 объявляет boolean default false. Живых gif-проб Flare не было (пробы G1–G3 29.11.2026 — на Sunburst): документировано, не проверено; на Sunburst animation=true даёт настоящий GIF (9 кадров × 200 мс, loop=0), комбинация с reference images отклоняется сервером (G1), кадро-контролы frame_count/frame_duration_ms отправлялись в G3 и были проигнорированы (пришло 9×200). None — поле не отправляется, server default не перезаписывается."
       max_images:
         type: integer
         min: 1
