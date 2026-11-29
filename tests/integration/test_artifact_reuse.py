@@ -299,8 +299,13 @@ def test_tampered_nonfinal_position_is_recorded_once_without_false_completed(
     assert rig.downloads == 2 and rig.provider.submit_count == 1
 
 
-def _seed_partial_final_failure(make_rig: RigFactory) -> tuple[ReuseRig, Job]:
-    """Historical multi-output partial FINAL: первый файл сохранён, второй download отказал."""
+def _seed_partial_final_failure(
+    make_rig: RigFactory, *, output_dir: Path | None = None
+) -> tuple[ReuseRig, Job]:
+    """Historical multi-output partial FINAL: первый файл сохранён, второй download отказал.
+
+    `output_dir` проксирует явный пользовательский `--out`; без него managed-путь.
+    """
     rig = make_rig(CountingProvider(count=2), max_images=2)
 
     async def broken_second(locator: RemoteArtifact) -> bytes:
@@ -310,7 +315,7 @@ def _seed_partial_final_failure(make_rig: RigFactory) -> tuple[ReuseRig, Job]:
         return png_bytes()
 
     rig.download = broken_second  # type: ignore[method-assign]
-    failed = asyncio.run(rig.run())
+    failed = asyncio.run(rig.run(output_dir=output_dir))
     assert failed.status is JobStatus.FAILED
     assert failed.error is not None and failed.error.code == "IMAGE_FINALIZATION_FAILED"
     partials = [a for a in failed.result.artifacts if a.role is ArtifactRole.FINAL]
@@ -372,6 +377,44 @@ def test_unsafe_symlink_partial_is_not_verified(tmp_path: Path, make_rig: RigFac
     assert outcome.error.details == {"reason": "unsafe_path"}
     assert rig.downloads == before
     assert rig.provider.submit_count == 1
+
+
+def test_unsafe_external_leaf_symlink_partial_is_not_verified(
+    tmp_path: Path, make_rig: RigFactory
+) -> None:
+    """C3 Given/When/Then: leaf-symlink вместо файла внешнего output — target не читается.
+
+    Target содержит точные записанные байты: до фикса recovery читал target через
+    redirect и завершал Job COMPLETED; отказ по локатору обязан наступать до
+    stat/open. Target не изменяется и не публикуется ничего нового.
+    """
+    out = tmp_path / "user-output"
+    out.mkdir()
+    rig, failed = _seed_partial_final_failure(make_rig, output_dir=out)
+    partial = failed.result.artifacts[0]
+    path = partial.local_path
+    assert path is not None and path.is_absolute()
+    target = tmp_path / "outside-target.png"
+    target.write_bytes(png_bytes())
+    path.unlink()
+    try:
+        path.symlink_to(target)
+    except (OSError, NotImplementedError) as exc:
+        pytest.skip(f"File symlinks unavailable: {exc}")
+    before = rig.downloads
+    outcome = rig.sync()
+    assert outcome.error is not None
+    assert outcome.error.code == "ARTIFACT_INTEGRITY_FAILED"
+    assert outcome.error.details == {"reason": "unsafe_path"}
+    # Job не COMPLETED: прежний FAILED error сохранён, новый GET не выполнялся.
+    assert outcome.job.status is JobStatus.FAILED
+    assert outcome.job.error == failed.error
+    assert rig.downloads == before
+    assert rig.provider.submit_count == 1
+    assert {entry.name for entry in out.iterdir()} == {path.name}
+    # Target не читался и не изменялся: guard срабатывает до stat/open локатора.
+    assert target.read_bytes() == png_bytes()
+    assert path.is_symlink()
 
 
 def test_legacy_unhashed_partial_is_explicitly_unverifiable(

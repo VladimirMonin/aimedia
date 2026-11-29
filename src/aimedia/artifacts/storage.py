@@ -38,6 +38,7 @@ from aimedia.artifacts.events import (
 )
 from aimedia.artifacts.image import PreparedImage, convert_image, prepare_image
 from aimedia.artifacts.output import PublishedOutput, _output_directory, publish_output
+from aimedia.artifacts.redirects import has_redirect
 from aimedia.domain.artifacts import Artifact, ArtifactKind, ArtifactRole
 from aimedia.domain.errors import ArtifactVerificationError, ArtifactVerificationReason
 from aimedia.domain.requests import FinalFormat
@@ -137,9 +138,11 @@ class PillowArtifactStorage:
         """Подтвердить сохранённый файл по записанным size/SHA-256 (карточка C3).
 
         Наличие пути недостаточно: файл обязан быть обычным файлом по безопасному
-        локатору и совпадать с записанными size/SHA-256. Чтение потоковое с capом
-        `recorded_size + 1`, чтобы рост файла после stat не стал скрытым
-        чтением произвольного объёма. Отсутствующие записанные hash/size —
+        локатору и совпадать с записанными size/SHA-256. Внешний (`user_output`)
+        локатор проходит redirect guards (symlink/junction в самом файле и его
+        предках) до stat/open: target не читается и не изменяется. Чтение
+        потоковое с capом `recorded_size + 1`, чтобы рост файла после stat не стал
+        скрытым чтением произвольного объёма. Отсутствующие записанные hash/size —
         `unverifiable`: метаданные не подделываются по текущему файлу. Отказ —
         типизированная `ArtifactVerificationError` без сырого текста FS-исключения;
         файл не удаляется и не перезаписывается.
@@ -147,6 +150,13 @@ class PillowArtifactStorage:
         try:
             path = self._resolve(artifact)
         except ValueError:
+            raise ArtifactVerificationError(ArtifactVerificationReason.UNSAFE_PATH) from None
+        if (
+            artifact.local_path is not None
+            and artifact.local_path.is_absolute()
+            and has_redirect(path)
+        ):
+            # Внешний локатор: redirect guards, как у managed в `_resolve` (C3).
             raise ArtifactVerificationError(ArtifactVerificationReason.UNSAFE_PATH) from None
         if artifact.sha256 is None or artifact.size_bytes is None:
             raise ArtifactVerificationError(ArtifactVerificationReason.UNVERIFIABLE)
@@ -213,18 +223,18 @@ class PillowArtifactStorage:
         managed_dir = self._data_root / OUTPUTS_DIRNAME / str(job_id)
         # Check every existing ancestor before mkdir can follow one outside data-root.
         # As in publish_output, concurrent hostile replacement is outside the threat model.
-        for component in (managed_dir, *managed_dir.parents):
-            if component.is_symlink() or component.is_junction():
-                raise ValueError("Symlinked or junction output directory")
+        if has_redirect(managed_dir):
+            raise ValueError("Symlinked or junction output directory")
         managed_dir.mkdir(parents=True, exist_ok=True)
         return managed_dir, True
 
     def _resolve(self, artifact: Artifact) -> Path:
         """Разрешить сохранённый путь безопасно.
 
-        Абсолютный путь — внешний (`user_output`) и возвращается как есть.
-        Относительный managed-путь имеет форму `outputs/<positive-id>/<filename>`;
-        переходы `..` и существующие файловые перенаправления отклоняются.
+        Абсолютный путь — внешний (`user_output`) и возвращается как есть; его
+        redirect guards выполняет `verify`. Относительный managed-путь имеет форму
+        `outputs/<positive-id>/<filename>`; переходы `..` и существующие файловые
+        перенаправления отклоняются.
         """
         path = artifact.local_path
         if path is None:
@@ -242,9 +252,8 @@ class PillowArtifactStorage:
         ):
             raise ValueError("Путь артефакта содержит недопустимый job_id")
         candidate = self._data_root / path
-        for component in (candidate, *candidate.parents):
-            if component.is_symlink() or component.is_junction():
-                raise ValueError("Symlinked or junction managed artifact path")
+        if has_redirect(candidate):
+            raise ValueError("Symlinked or junction managed artifact path")
         return candidate
 
     def _emit_publish_events(

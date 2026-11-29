@@ -21,6 +21,7 @@ from PIL import Image
 
 from aimedia.artifacts import PillowArtifactStorage
 from aimedia.domain import Artifact, ArtifactKind, ArtifactRole, FinalFormat
+from aimedia.domain.errors import ArtifactVerificationError, ArtifactVerificationReason
 
 WHITE = (255, 255, 255)
 
@@ -411,3 +412,56 @@ def test_artifact_without_local_path_is_rejected(tmp_path: Path) -> None:
 
     with pytest.raises(ValueError):
         storage.resolve_path(artifact)
+
+
+@pytest.mark.parametrize("redirect", ["symlink", "junction"])
+def test_verify_rejects_external_ancestor_redirect_without_reading_target(
+    tmp_path: Path, redirect: str
+) -> None:
+    """C3 Given/When/Then: ancestor-redirect внешнего output — `unsafe_path`, target не читается.
+
+    Target содержит точные записанные байты: до фикса verify читал его через
+    redirect и принимал артефакт. Отказ по локатору наступает до stat/open;
+    target и redirect не изменяются.
+    """
+    user_dir = tmp_path / "user-output"
+    user_dir.mkdir()
+    storage = _storage(tmp_path / "appdata")
+    content = _rgb_png()
+    artifact = storage.save(
+        job_id=7,
+        content=content,
+        final_format=FinalFormat.PNG,
+        output_dir=user_dir,
+        base_name="export",
+    )
+    path = artifact.local_path
+    assert path is not None and path.is_absolute()
+    real = tmp_path / "user-output-real"
+    user_dir.rename(real)
+    if redirect == "junction":
+        if sys.platform != "win32":
+            pytest.skip("Junctions are Windows-only")
+        result = subprocess.run(
+            ["cmd", "/c", "mklink", "/J", str(user_dir), str(real)],
+            capture_output=True,
+            check=False,
+        )
+        if result.returncode:
+            pytest.skip("Directory junctions unavailable")
+        assert user_dir.is_junction()
+    else:
+        try:
+            user_dir.symlink_to(real, target_is_directory=True)
+        except (OSError, NotImplementedError) as exc:
+            pytest.skip(f"Directory symlinks unavailable: {exc}")
+
+    with pytest.raises(ArtifactVerificationError) as caught:
+        storage.verify(artifact)
+
+    assert caught.value.reason is ArtifactVerificationReason.UNSAFE_PATH
+    # Identical recorded bytes would verify if read: отказ до stat/open означает,
+    # что target не читался. Файлы не изменены, redirect остаётся на месте.
+    assert (real / path.name).read_bytes() == content
+    assert (real / path.name).is_file()
+    assert user_dir.is_symlink() or user_dir.is_junction()
