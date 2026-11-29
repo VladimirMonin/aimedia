@@ -31,9 +31,14 @@ CLI не выполняет HTTP/ORM запросы напрямую и не р�
 - Exit codes: 0 success, 1 unexpected, 2 argv, 3 validation, 4 provider/config,
   5 remote failure, 6 timeout, 7 local files/artifacts, 8 storage, 9 partial batch,
   130 interrupt; 130 не означает remote cancel.
-- Команды: image generate/batch; jobs recent (list alias)/show/search/retry/sync/costs;
+- Команды: image generate/batch; jobs recent (list alias)/show/search/retry/sync/reconcile/costs;
   models list/show; providers list; config init/show/validate; help/version/--help.
-  Нет audio/server/MCP/maintenance/detach или произвольного provider JSON.
+  `jobs reconcile JOB_ID --receipt FILE` принимает только сохранённый полный
+  stdout JSON-envelope неуспешной команды (правила —
+  [APP.recovery-reconcile](APP.recovery-reconcile.instructions.md)); его
+  human-вывод при history-отказе печатает полный envelope в stdout — явное
+  документированное исключение human-контракта, а не разрешение произвольного
+  текстового вывода. Нет audio/server/MCP/maintenance/detach или произвольного provider JSON.
 - Явный model обязателен. Documented experimental модели требуют
   `--allow-experimental`; это выбор пользователем, не заявление live verification.
   Local --format отделён от provider output; явный --out уже существует и

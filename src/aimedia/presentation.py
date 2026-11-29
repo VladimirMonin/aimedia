@@ -56,6 +56,35 @@ def public_error_view(error: JobError) -> dict[str, object]:
     return dict(redact(error.model_dump(mode="json")))
 
 
+def public_unconfirmed_execution_view(job: Job) -> dict[str, object]:
+    """Диагностический снимок знания процесса при неподтверждённой истории (C1).
+
+    Только проверенные идентификаторы, наблюдавшиеся status/cost/usage и metadata
+    опубликованных локальных артефактов; полный request, prompt, raw provider
+    payload, signed URL и traceback не входят. `history_confirmed:false` — снимок
+    знания процесса, а не утверждение о состоянии SQLite.
+    """
+    serialized = job.model_dump(mode="json")
+    artifacts: list[object] = [
+        redact(artifact.model_dump(mode="json"))
+        for artifact in (*(job.result.artifacts if job.result is not None else ()), *job.artifacts)
+    ]
+    ref = job.remote_ref
+    return {
+        "job_id": serialized["id"],
+        "history_confirmed": False,
+        "status": serialized["status"],
+        "provider_id": job.provider.id,
+        "model_id": job.model.id,
+        "remote_model_id": job.remote_model_id,
+        "remote_ref": redact(ref.model_dump(mode="json")) if ref is not None else None,
+        "submitted_at": serialized["submitted_at"],
+        "cost": redact(serialized["cost"]) if job.cost is not None else None,
+        "usage": public_usage_view(job.usage),
+        "artifacts": artifacts,
+    }
+
+
 def public_job_view(job: Job) -> PublicDocument:
     """Публичный Job из валидированной модели: проекция чисел, редакция ветвей.
 

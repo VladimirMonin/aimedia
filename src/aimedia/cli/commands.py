@@ -6,7 +6,7 @@ import asyncio
 import glob
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Annotated, Literal, cast
+from typing import Annotated, Literal, NoReturn, cast
 
 import typer
 
@@ -21,9 +21,20 @@ from aimedia.application.execution import (
 )
 from aimedia.application.inputs.prepare import snapshot_reference_images
 from aimedia.application.prompts.compile import PromptCompiler, PromptSourceRequest
+from aimedia.application.recovery import (
+    ReconciliationResult,
+    receipt_from_saved_stdout,
+    reconcile_image,
+)
 from aimedia.bootstrap import LocalApplication
-from aimedia.cli.runtime import emit, job_exit
-from aimedia.domain.errors import InvalidParameterValueError
+from aimedia.cli.runtime import (
+    InterruptedExecution,
+    emit,
+    emit_history_failure,
+    job_exit,
+    run_interruptible,
+)
+from aimedia.domain.errors import InvalidParameterValueError, InvalidRecoveryReceiptError
 from aimedia.domain.inputs import PromptSourceKind
 from aimedia.domain.job import Job, JobRelation
 from aimedia.domain.refs import ModelRef, ProviderRef
@@ -65,6 +76,69 @@ def job_result(ctx: typer.Context, job: Job) -> None:
     )
     if job.error:
         raise typer.Exit(job_exit(job.error.code))
+
+
+def interrupted_history_result(ctx: typer.Context, snapshot: Job) -> NoReturn:
+    """Прерванный запуск с известным снимком истории: один envelope, exit 130 (C1).
+
+    Remote cancel не отправляется; сырой traceback не печатается; дублирование
+    подавляется существующим флагом `emitted`. Снимок сравнивается с фактической
+    историей: совпадение означает подтверждённую запись FAILED, и тогда
+    сохраняется прежний публичный результат прерывания без ложного
+    `history_confirmed:false`.
+    """
+    ctx.obj["emitted"] = True
+    as_json = bool(ctx.obj["as_json"])
+    confirmed = False
+    if snapshot.id is not None:
+        try:
+            confirmed = local(ctx).history().get(snapshot.id) == snapshot
+        except Exception:
+            confirmed = False
+    if confirmed:
+        emit(
+            as_json=as_json,
+            ok=False,
+            error={
+                "code": "JOB_WAIT_INTERRUPTED",
+                "message": "Локальное ожидание прервано; remote cancel не отправлен",
+                "details": {},
+            },
+        )
+        raise typer.Exit(130)
+    emit_history_failure(
+        as_json=as_json,
+        code="JOB_WAIT_INTERRUPTED",
+        message=(
+            "Локальное ожидание прервано; remote cancel не отправлен; история не подтверждена"
+        ),
+        job=snapshot,
+    )
+    raise typer.Exit(130)
+
+
+# Единственный поддерживаемый вход reconcile — сохранённый полный stdout
+# envelope неуспешной команды; чтение ограничено 1 MiB (карточка C1).
+MAX_RECEIPT_FILE_BYTES = 1024 * 1024
+
+
+def read_receipt_document(path: Path) -> str:
+    """Прочитать сохранённый envelope целиком с лимитом 1 MiB.
+
+    Недоступный/повреждённый файл — безопасный отказ без сырого исключения в
+    публичном выводе.
+    """
+    try:
+        with path.open("rb") as stream:
+            raw = stream.read(MAX_RECEIPT_FILE_BYTES + 1)
+    except OSError:
+        raise InvalidRecoveryReceiptError("Файл receipt недоступен") from None
+    if len(raw) > MAX_RECEIPT_FILE_BYTES:
+        raise InvalidRecoveryReceiptError("Файл receipt превышает 1 MiB")
+    try:
+        return raw.decode("utf-8")
+    except UnicodeDecodeError:
+        raise InvalidRecoveryReceiptError("Файл receipt не является UTF-8 JSON") from None
 
 
 def prepare(
@@ -167,7 +241,10 @@ def image_generate(
                 wait_timeout=wait_timeout,
             )
 
-    job_result(ctx, asyncio.run(run()))
+    job = run_interruptible(run())
+    if isinstance(job, InterruptedExecution):
+        interrupted_history_result(ctx, job.job)
+    job_result(ctx, job)
 
 
 @image_app.command("batch")
@@ -328,7 +405,10 @@ def jobs_retry(
                 relation=JobRelation(parent_job_id=job_id),
             )
 
-    job_result(ctx, asyncio.run(run()))
+    job = run_interruptible(run())
+    if isinstance(job, InterruptedExecution):
+        interrupted_history_result(ctx, job.job)
+    job_result(ctx, job)
 
 
 @jobs_app.command("sync")
@@ -383,6 +463,33 @@ def jobs_sync(
     )
     if failure:
         raise typer.Exit(job_exit(failure.code))
+
+
+@jobs_app.command("reconcile")
+def jobs_reconcile(
+    ctx: typer.Context,
+    job_id: Annotated[int, typer.Argument(min=1)],
+    receipt: Annotated[Path, typer.Option("--receipt")],
+) -> None:
+    """Прикрепляет известный remote ref из сохранённого receipt. help jobs.reconcile"""
+    parsed = receipt_from_saved_stdout(read_receipt_document(receipt))
+
+    async def run() -> ReconciliationResult:
+        async with local(ctx).network() as services:
+            return await reconcile_image(job_id, parsed, services)
+
+    outcome = asyncio.run(run())
+    ctx.obj["emitted"] = True
+    emit(
+        PublicDocument(
+            {
+                "job": public_job_view(outcome.job),
+                "reconciliation": outcome.reconciliation,
+                "observed_remote_state": outcome.observed_remote_state,
+            }
+        ),
+        as_json=ctx.obj["as_json"],
+    )
 
 
 @models_app.command("list")

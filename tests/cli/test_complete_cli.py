@@ -662,6 +662,32 @@ def test_sync_reports_current_failure_not_previous_job_error(
     )
 
 
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["jobs", "reconcile", "1", "--receipt", "RECEIPT", "--json"],
+        ["jobs", "reconcile", "1", "--receipt=RECEIPT", "--json"],
+        ["--json", "jobs", "reconcile", "1", "--receipt", "RECEIPT"],
+        ["jobs", "reconcile", "1", "--json", "--receipt"],
+    ],
+)
+def test_reconcile_receipt_option_forms_are_safe_argv_errors_without_http(
+    tmp_path, offline_cli, argv
+):
+    # Related C1 regression: --receipt joins VALUE_OPTIONS, so both forms and
+    # the global-flag permutation stay on the safe argv boundary.
+    runner, server, _ = offline_cli
+    missing = str(tmp_path / "absent-receipt.json")
+    argv = [token.replace("RECEIPT", missing) for token in argv]
+    expected = 2 if argv[-1] == "--receipt" else 3
+    response = runner.invoke(app, argv)
+    assert response.exit_code == expected, (response.stdout, response.stderr)
+    payload = json.loads(response.stdout)
+    assert not payload["ok"]
+    assert payload["error"]["code"] in {"INVALID_ARGUMENT", "INVALID_RECOVERY_RECEIPT"}
+    assert not server.calls
+
+
 @pytest.mark.parametrize("command", ["generate", "batch"])
 def test_invalid_format_is_json_syntax_error_before_source_reading_or_job(
     tmp_path, offline_cli, command

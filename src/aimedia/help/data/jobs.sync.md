@@ -3,7 +3,7 @@ topic: jobs.sync
 title: Sync и recovery
 summary: Продолжение известного remote execution без submit
 status: stable
-related: [jobs.retry, jobs.history, image.generate]
+related: [jobs.reconcile, jobs.retry, jobs.history, image.generate]
 ---
 # Sync
 
@@ -31,3 +31,7 @@ Persisted partial artifacts переиспользуются. No-clobber защ�
 Kernel-held локальный Job lock защищает два процесса; ОС снимает ownership при crash.
 Lock-файл не удаляется. Опубликованный файл после unknown DB commit сохраняется:
 отказ acknowledgement не доказывает rollback. Автоматического orphan cleanup нет.
+
+После успешного `jobs reconcile` (прикрепление известного ref из сохранённого
+receipt) отдельный `jobs sync ID` получает authoritative remote result, стоимость
+и файлы.

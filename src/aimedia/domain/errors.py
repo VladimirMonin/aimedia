@@ -27,6 +27,8 @@ class DomainErrorCode(StrEnum):
     TOO_MANY_REFERENCE_IMAGES = "TOO_MANY_REFERENCE_IMAGES"
     UNSUPPORTED_CAPABILITY = "UNSUPPORTED_CAPABILITY"
     INVALID_JOB_STATE = "INVALID_JOB_STATE"
+    INVALID_RECOVERY_RECEIPT = "INVALID_RECOVERY_RECEIPT"
+    RECOVERY_CONFLICT = "RECOVERY_CONFLICT"
 
 
 class JobError(DomainModel):
@@ -145,3 +147,23 @@ class InvalidJobStateTransitionError(DomainError):
     """
 
     code = DomainErrorCode.INVALID_JOB_STATE
+
+
+class InvalidRecoveryReceiptError(DomainError):
+    """Сохранённый recovery receipt недействителен или не поддерживается.
+
+    Отказ безопасен: он происходит до сети и до любого изменения Job, а сырой
+    документ и parser exception не попадают в публичный вывод.
+    """
+
+    code = DomainErrorCode.INVALID_RECOVERY_RECEIPT
+
+
+class RecoveryConflictError(DomainError):
+    """Receipt принадлежит другой попытке и не даёт права её перезаписать.
+
+    Карточка C1: несовпадение Job/created_at/provider/model/request hash или
+    другой remote ref — конкретный безопасный отказ без HTTP и записи.
+    """
+
+    code = DomainErrorCode.RECOVERY_CONFLICT

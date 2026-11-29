@@ -7,8 +7,9 @@ import io
 import json
 import sys
 import tomllib
-from collections.abc import Sequence
+from collections.abc import Coroutine, Sequence
 from contextlib import redirect_stdout
+from dataclasses import dataclass
 from typing import Any
 
 import typer
@@ -19,10 +20,12 @@ from typer._click.exceptions import UsageError
 from typer.core import TyperGroup
 from typer.exceptions import Abort
 
+from aimedia.application.recovery import RecoveryReceipt, build_recovery_receipt
 from aimedia.application.single_image import ImageHistoryError
 from aimedia.domain.errors import DomainError, ProviderError
+from aimedia.domain.job import Job
 from aimedia.logging import finish_active, redact
-from aimedia.presentation import PublicDocument
+from aimedia.presentation import PublicDocument, public_unconfirmed_execution_view
 from aimedia.registry.errors import RegistryError
 from aimedia.storage.errors import StorageError
 
@@ -48,6 +51,7 @@ VALUE_OPTIONS = GLOBAL_VALUES | {
     "--wait-timeout",
     "--poll-interval",
     "--file",
+    "--receipt",
 }
 
 
@@ -174,6 +178,76 @@ def job_exit(code: str) -> int:
     return 3
 
 
+@dataclass(frozen=True)
+class InterruptedExecution:
+    """Типизированный результат прерванного запуска с известным снимком истории.
+
+    Прерывание перехвачено внутри coroutine boundary — до выхода из
+    `asyncio.Runner`, который настоящий SIGINT может преобразовать в новое
+    исключение без исходной цепочки. Так известный `ImageHistoryError.job`
+    доходит до внешней публичной границы и переживает её.
+    """
+
+    job: Job
+
+
+def run_interruptible(coro: Coroutine[Any, Any, Job]) -> Job | InterruptedExecution:
+    """Запустить coroutine, сохранив известный снимок истории при прерывании.
+
+    Прерывание без известного снимка пробрасывается как есть: semantics
+    interruption сохраняется обычной границей (exit 130).
+    """
+
+    async def carrier() -> Job | InterruptedExecution:
+        try:
+            return await coro
+        except (KeyboardInterrupt, asyncio.CancelledError) as exc:
+            cause = exc.__cause__
+            if isinstance(cause, ImageHistoryError):
+                return InterruptedExecution(cause.job)
+            raise
+
+    return asyncio.run(carrier())
+
+
+def _history_explanation(job: Job, receipt: RecoveryReceipt | None) -> str:
+    """Пояснение human-режима: разрешённые идентификаторы без обещаний сверх фактов."""
+    lines = ["Локальная история Job не подтверждена; повторный submit не выполнялся."]
+    if receipt is None:
+        lines.append("Удалённый идентификатор неизвестен: восстановление по нему невозможно.")
+        return "\n".join(lines)
+    ref = receipt.remote_ref
+    operation = ref.operation
+    assert operation is not None  # RecoveryReceipt валидирует документированную operation
+    lines.append(
+        "Полный JSON-envelope напечатан в stdout: сохраните его в файл целиком и "
+        f"выполните aimedia jobs reconcile {receipt.job_id} --receipt ФАЙЛ --json."
+    )
+    lines.append(f"Известный remote job: {ref.remote_job_id} (operation: {operation.value}).")
+    return "\n".join(lines)
+
+
+def emit_history_failure(*, as_json: bool, code: str, message: str, job: Job) -> None:
+    """Один envelope history-отказа с типизированными details (карточка C1).
+
+    JSON-режим — обычный единственный stdout-envelope. Human-режим —
+    документированное исключение human-контракта: пояснение и разрешённые
+    идентификаторы идут в stderr, а полный пригодный для `--receipt`
+    JSON-envelope печатается в stdout целиком, без ручной обёртки и повторной
+    генерации. Bare receipt вместо envelope не печатается.
+    """
+    receipt = build_recovery_receipt(job)
+    details: dict[str, object] = {"unconfirmed_execution": public_unconfirmed_execution_view(job)}
+    if receipt is not None:
+        details["recovery_receipt"] = receipt.model_dump(mode="json")
+    error: dict[str, object] = {"code": code, "message": message, "details": details}
+    if as_json:
+        emit(as_json=True, ok=False, error=error)
+        return
+    typer.echo(_history_explanation(job, receipt), err=True)
+    typer.echo(json.dumps(redact({"ok": False, "error": error}), ensure_ascii=False, default=str))
+
+
 class PublicGroup(TyperGroup):
     """The same boundary applies to installed entrypoint and CliRunner."""
 
@@ -258,7 +332,18 @@ class PublicGroup(TyperGroup):
                 exc.code,
                 "Модель/provider не найдены или каталог невалиден",
             )
-        except (StorageError, ImageHistoryError):
+        except ImageHistoryError as exc:
+            # History не подтверждена (C1): типизированный carrier отдельно от
+            # обычной storage-ошибки — снимок знания и, когда ref пригоден, receipt.
+            emit_history_failure(
+                as_json=as_json,
+                code="DATABASE_ERROR",
+                message="История не подтверждена; повторный submit запрещён",
+                job=exc.job,
+            )
+            exit_code = 8
+            raise SystemExit(exit_code) from None
+        except StorageError:
             exit_code, code, message = (
                 8,
                 "DATABASE_ERROR",
