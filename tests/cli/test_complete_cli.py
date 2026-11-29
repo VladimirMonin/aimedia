@@ -600,6 +600,57 @@ def test_sync_reuses_real_persisted_partial_files_without_duplicate_cost_or_outp
     assert sum(method == "POST" for method, _ in server.calls) == 1
 
 
+def test_sync_reports_artifact_integrity_failure(tmp_path, offline_cli, monkeypatch):
+    from aimedia.domain.artifacts import ArtifactRole
+
+    runner, server, _ = offline_cli
+    # Точка final conversion failure (C3): ORIGINAL публикуется, FINAL не создаётся.
+    original_save = bootstrap.PillowArtifactStorage.save
+    fail = True
+
+    def failing_final_save(*args, **kwargs):
+        if fail and kwargs.get("role") is ArtifactRole.FINAL:
+            raise OSError(CANARY)
+        return original_save(*args, **kwargs)
+
+    monkeypatch.setattr(bootstrap.PillowArtifactStorage, "save", failing_final_save)
+    failed = invoke(
+        runner,
+        [
+            "image",
+            "generate",
+            "--model",
+            MODEL,
+            "--allow-experimental",
+            "--prompt",
+            "robot",
+            "--keep-original",
+        ],
+        7,
+    )["data"]["job"]
+    assert failed["status"] == "failed"
+    assert failed["error"]["code"] == "IMAGE_FINALIZATION_FAILED"
+    assert [artifact["role"] for artifact in failed["result"]["artifacts"]] == ["original"]
+    fail = False
+    original_path = tmp_path / "data" / failed["result"]["artifacts"][0]["local_path"]
+    assert original_path.is_file()
+    original_path.unlink()
+    failed_sync = invoke(runner, ["jobs", "sync", str(failed["id"])], 7)
+    assert not failed_sync["ok"]
+    assert failed_sync["error"]["code"] == "ARTIFACT_INTEGRITY_FAILED"
+    assert failed_sync["error"]["details"] == {"reason": "missing"}
+    observed = failed_sync["data"][0]
+    # Current integrity failure не подменяет прежний FAILED error и подтверждённые факты.
+    assert observed["status"] == "failed"
+    assert observed["error"] == failed["error"]
+    assert observed["cost"] == failed["cost"]
+    assert observed["remote_ref"] == failed["remote_ref"]
+    # Один POST, никаких новых файлов и повторной генерации.
+    assert sum(method == "POST" for method, _ in server.calls) == 1
+    assert not list((tmp_path / "data" / "outputs").rglob("*.png"))
+    assert subprocess_cli(tmp_path, ["jobs", "show", str(failed["id"])])["error"] == failed["error"]
+
+
 @pytest.mark.parametrize("previous_status", ["submitted", "failed"])
 @pytest.mark.parametrize(
     "mode,code,error_code",

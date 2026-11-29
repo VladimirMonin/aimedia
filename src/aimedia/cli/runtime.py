@@ -171,6 +171,7 @@ def job_exit(code: str) -> int:
         "INPUT_ARCHIVE_FAILED",
         "OUTPUT_WRITE_FAILED",
         "ARTIFACT_DOWNLOAD_FAILED",
+        "ARTIFACT_INTEGRITY_FAILED",
         "INPUT_FILE_NOT_FOUND",
         "UNSUPPORTED_INPUT_FORMAT",
     }:

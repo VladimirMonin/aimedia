@@ -19,6 +19,18 @@ aimedia jobs costs --month --json
 provenance/managed paths/hashes/MIME/size, remote ref/operation, artifacts, status,
 error, usage и cost. Модель не обязана оставаться в текущем каталоге.
 
+Дополнительно `jobs show` возвращает локальные file locators: `managed_inputs`
+(position, path, availability, reason) и `artifact_files` (path, exists,
+availability). `availability` — `verified`, `missing`, `invalid` или `unreadable`;
+`reason` — фиксированный код (`size_mismatch`, `hash_mismatch`,
+`unsupported_content`, `unsafe_path`, `read_failed`) или `null`. Небезопасный
+локатор не рекламируется (`path:null`), недоступный файл не объявляется
+отсутствующим (`unreadable`, а не `missing`), а проверка существования артефакта
+не является SHA-проверкой (`availability:null` при существующем файле). Сама
+запись истории остаётся читаемой при пропавшем или повреждённом файле: неисправность
+отмечается в row локатора, а не превращается в ошибку всей команды. Наличие
+readable истории — не утверждение о пригодности входа для новой генерации.
+
 Поиск — лексический SQLite FTS5 по сохранённым SQLite snapshots: compiled prompt,
 model/provider, prompt source paths, reference provenance/имена/managed paths/SHA-256,
 result artifact имена/local paths/SHA-256 и metadata (например MIME, роль, dimensions,

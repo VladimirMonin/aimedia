@@ -90,7 +90,13 @@ Resolve разрешает только форму `inputs/<positive-id>/<positi
 проверяет существующие ancestor/file symlink/junction, наличие и фактическую
 целостность копии; до чтения сверяет stat-размер, чтение ограничено recorded
 `size_bytes + 1` на случай роста после stat (без нового global cap). Исходник
-не перечитывается и не служит fallback.
+не перечитывается и не служит fallback. Узкий query-метод `inspect(ref)`
+(карточка C2) возвращает типизированную availability `verified`/`missing`/
+`invalid`/`unreadable` с фиксированными кодами причин (`size_mismatch`,
+`hash_mismatch`, `unsupported_content`, `unsafe_path`, `read_failed`), не
+выводит текст исключения и не ослабляет строгий `resolve_path`; нужен только
+`jobs show`, который отмечает неисправный локатор в его row и не превращает
+пропажу одного файла в отказ истории.
 
 Application hook `inputs.archive.archive_reference_images` подтверждает CREATED
 Job/snapshots и вызывает обязательный model validator до публикации; сохраняет
@@ -108,8 +114,14 @@ FS/DB не атомарны: при частичном отказе сохран
 
 Одиночный application use case `single_image.generate_image` соединяет archive,
 provider ports, billing и E05 finalizer; все locators сохраняются, ранние files
-остаются partial до последнего. Finalizer проверяет `storage.exists` перед
-COMPLETED; use case сверяет полный Job после history commit. Правила execution —
+остаются partial до последнего. Finalizer проверяет сохранённые bytes через
+`ArtifactStorage.verify` перед COMPLETED (карточка C3): отказ — типизированная
+`ArtifactVerificationError` с фиксированным reason, на уровне application —
+`ARTIFACT_INTEGRITY_FAILED`/exit 7, а не history uncertainty; опубликованный
+файл фиксируется в typed failure и не удаляется. Reuse существующих позиций
+проверяется после подтверждения billing, но до нового download/publication.
+`exists` сохраняет прежний смысл для истории. Use case сверяет полный Job после
+history commit. Правила execution —
 [APP.single-image-execution](APP.single-image-execution.instructions.md).
 
 CLI/history show/retry/sync-композиция — владельцы

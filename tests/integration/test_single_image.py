@@ -364,19 +364,36 @@ def test_billing_history_failure_stops_before_download(tmp_path):
         manager.close()
 
 
-def test_published_file_must_be_verified_before_completed(tmp_path):
+def test_published_file_must_be_verified_before_completed(tmp_path, monkeypatch):
     rig, manager = make_rig(tmp_path)
-    rig.artifacts.exists = lambda artifact: False
+    original_save = PillowArtifactStorage.save
+
+    def save_then_flip(*args, **kwargs):
+        # Файл флипается на диске после записи: verify остаётся реальным и
+        # сверяет фактически изменённые bytes (C3 требует именно этого).
+        artifact = original_save(*args, **kwargs)
+        path = args[0].resolve_path(artifact)
+        content = bytearray(path.read_bytes())
+        content[-5] ^= 0xFF
+        path.write_bytes(bytes(content))
+        return artifact
+
+    monkeypatch.setattr(PillowArtifactStorage, "save", save_then_flip)
     try:
-        with pytest.raises(ImageHistoryError) as caught:
-            asyncio.run(rig.run())
-        partial = caught.value.job
-        assert rig.artifacts.resolve_path(partial.result.artifacts[0]).is_file()
-        assert rig.repo.get(partial.id).status is JobStatus.SUBMITTED
-        assert partial.cost.amount == Decimal("4.800")
+        failed = asyncio.run(rig.run())
+        assert failed.status is JobStatus.FAILED
+        assert failed.error.code == "ARTIFACT_INTEGRITY_FAILED"
+        assert failed.error.details == {"reason": "hash_mismatch"}
+        assert failed.error.retryable is None
+        # Факт опубликованного файла зафиксирован в typed failure и не удаляется.
+        assert rig.artifacts.resolve_path(failed.result.artifacts[0]).is_file()
+        assert failed.result.artifacts[0].sha256 is not None
+        assert failed.cost.amount == Decimal("4.800")
         assert rig.provider.submit_count == 1
     finally:
         manager.close()
+    with open_database(rig.root / "database.sqlite3") as reopened:
+        assert PeeweeJobRepository(reopened).get(failed.id) == failed
 
 
 def test_read_failure_creates_no_job(tmp_path):

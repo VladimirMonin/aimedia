@@ -210,6 +210,17 @@ class ArtifactStorage(Protocol):
         """Существует ли файл артефакта (история остаётся и после его удаления)."""
         ...
 
+    def verify(self, artifact: Artifact) -> None:
+        """Подтвердить сохранённый файл по записанным size/SHA-256 или отказать (C3).
+
+        Отказ — типизированная `ArtifactVerificationError` с фиксированным reason
+        (`missing`, `not_regular_file`, `unsafe_path`, `size_mismatch`,
+        `hash_mismatch`, `unverifiable`, `unreadable`). Отсутствующие записанные
+        hash/size — `unverifiable`, без подделки метаданных по текущему файлу.
+        `exists` сохраняет прежний смысл для истории и не заменяется этой проверкой.
+        """
+        ...
+
     def resolve_path(self, artifact: Artifact) -> Path:
         """Вернуть фактический путь артефакта."""
         ...

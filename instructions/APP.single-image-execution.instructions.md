@@ -76,6 +76,13 @@ Use case нового Job подключён к публичному CLI; batch/
 - Все required image locators сохраняются; ранние файлы остаются partial result,
   последний проходит E05 `finalize_image_artifact`. COMPLETED возможен только после
   проверки опубликованного файла и подтверждения полного history snapshot.
+  Проверка — `ArtifactStorage.verify` по записанным size/SHA-256 (карточка C3):
+  integrity-отказ до попытки commit — известный `ARTIFACT_INTEGRITY_FAILED`/exit 7
+  с фактом опубликованного файла в typed failure (файл не удаляется и не
+  объявляется пригодным FINAL); потерянное подтверждение DB после публикации
+  остаётся `ImageHistoryError`/exit 8 с carrier. Reuse сохранённых позиций при
+  sync проверяется после подтверждения billing, но до нового download/publication;
+  legacy-артефакт без hash/size — явно `unverifiable`.
 - FS/SQLite не атомарны. После возможного commit сверяется только известный ID,
   без второго save/submit. Неподтверждённая история даёт `ImageHistoryError` с local
   snapshot ref/cost/partials; сообщение — только checked IDs/operation.

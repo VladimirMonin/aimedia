@@ -47,7 +47,10 @@ CLI не выполняет HTTP/ORM запросы напрямую и не р�
   предметная validation по-прежнему выполняется после CREATED (D03).
 - Help/version/models/providers/history/costs/config не требуют ключа или API.
   History читает snapshots без текущего resolver; show даёт абсолютные locators
-  managed copies после удаления исходника. Нет автоматического startup sync.
+  managed copies после удаления исходника и не требует присутствия каждого файла:
+  локальные неисправности отмечаются в row локатора фиксированными кодами
+  availability/reason (`verified`/`missing`/`invalid`/`unreadable`; небезопасный
+  локатор — `path:null`), а сама запись SQLite остаётся источником истории. Нет автоматического startup sync.
   Search находит Jobs по DB-only prompts, reference provenance/managed paths/hashes
   и result artifact paths/hashes/metadata; файлов/OCR/embeddings он не читает.
   Sync presentation использует текущий `SyncResult.error`, а не старый `Job.error`:

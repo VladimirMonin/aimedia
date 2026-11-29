@@ -13,13 +13,21 @@ from pathlib import Path
 
 from aimedia.application.artifact_finalization import (
     ArtifactHistoryWriteError,
+    PublishedArtifactIntegrityError,
     finalize_image_artifact,
 )
 from aimedia.application.inputs.archive import archive_reference_images
 from aimedia.application.inputs.prepare import ReferenceSnapshot
 from aimedia.domain.artifacts import Artifact, ArtifactKind, ArtifactRole, RemoteArtifact
 from aimedia.domain.costs import Usage
-from aimedia.domain.errors import DomainError, JobError, ProviderError, UnknownProviderError
+from aimedia.domain.errors import (
+    ArtifactVerificationError,
+    ArtifactVerificationReason,
+    DomainError,
+    JobError,
+    ProviderError,
+    UnknownProviderError,
+)
 from aimedia.domain.inputs import PromptSource
 from aimedia.domain.job import Job, JobRelation, JobResult
 from aimedia.domain.ports import (
@@ -421,10 +429,17 @@ async def finish_image_result(
         originals = [a for a in prior.artifacts if a.role is ArtifactRole.ORIGINAL]
         if len(finals) > len(result.remote_artifacts):
             raise ValueError("Remote artifact count changed")
+        # Reuse verification (C3): после подтверждения billing, но до нового
+        # download/publication. Наличие пути недостаточно — записанные size/SHA-256
+        # обязаны совпасть; иначе reuse невозможен без ложного COMPLETED.
+        if keep_original and len(finals) > len(originals):
+            # Непоследовательный partial state: FINAL без соответствующей
+            # ORIGINAL позиции не доказывает согласованную попытку keep_original.
+            raise ArtifactVerificationError(ArtifactVerificationReason.UNVERIFIABLE)
+        for saved in (*finals, *(originals if keep_original else ())):
+            artifact_storage.verify(saved)
         for index, locator in enumerate(result.remote_artifacts):
             if index < len(finals):
-                if not artifact_storage.exists(finals[index]):
-                    raise ValueError("Recorded partial artifact is missing")
                 continue
             content = await download(locator)
             name = base_name
@@ -464,9 +479,15 @@ async def finish_image_result(
                 output_dir=output_dir,
                 base_name=name,
             )
+            try:
+                # Фактические опубликованные байты, не только попытка записи (C3).
+                artifact_storage.verify(artifact)
+            except ArtifactVerificationError as exc:
+                raise PublishedArtifactIntegrityError(artifact, exc.reason) from None
+            # Фиксируем файл в snapshot только после успешной проверки: handler
+            # `PublishedArtifactIntegrityError` добавляет его ровно один раз и для
+            # reuse-пути, и для финализации. Дубль здесь даёт ложный COMPLETED.
             job = _append_artifact(job, artifact)
-            if not artifact_storage.exists(artifact):
-                raise ValueError("Published image is not verified")
             job = _save_confirmed(repository, job)
             event("artifact_saved")
         # A prior final publication may be present in a FAILED Job after lost ack.
@@ -501,6 +522,13 @@ async def finish_image_result(
         except ImageHistoryError as history:
             raise exc from history
         raise exc from ImageHistoryError(failed)
+    except PublishedArtifactIntegrityError as exc:
+        # Файл опубликован и не удаляется: факт фиксируется в typed failure,
+        # который не объявляет его пригодным FINAL и не становится history uncertainty.
+        error = _integrity_error(exc.reason)
+        job = _append_artifact(job, exc.artifact)
+    except ArtifactVerificationError as exc:
+        error = _integrity_error(exc.reason)
     except ProviderError as exc:
         error = _safe_error(exc.error, "Provider result failed")
     except Exception:
@@ -516,6 +544,21 @@ def _updated(job: Job, **fields: object) -> Job:
     if isinstance(status, JobStatus):
         ensure_transition(job.status, status)
     return Job.model_validate({**job.model_dump(), **fields})
+
+
+def _integrity_error(reason: ArtifactVerificationReason) -> JobError:
+    """Нормализация отказа проверки артефакта (C3): известный код, exit 7.
+
+    `retryable=None`: автоматического платного retry нет; код входит в список
+    явного GET-only recovery — после восстановления нужных bytes следующая
+    явная sync-попытка может завершиться. Проверка не добавляет финансовые факты.
+    """
+    return JobError(
+        code="ARTIFACT_INTEGRITY_FAILED",
+        message="Saved artifact failed verification before reuse or completion",
+        details={"reason": reason.value},
+        retryable=None,
+    )
 
 
 # Application persistence policy, not an adapter dependency. Only the documented

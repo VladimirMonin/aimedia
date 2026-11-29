@@ -27,11 +27,16 @@ from aimedia.application.inputs import (
     snapshot_reference_images,
 )
 from aimedia.application.inputs.archive import InputArchiveError, archive_reference_images
-from aimedia.artifacts.inputs import LocalManagedInputStorage
+from aimedia.artifacts.inputs import (
+    InputAvailability,
+    InputInspectionReason,
+    LocalManagedInputStorage,
+)
 from aimedia.domain import (
     CompiledPrompt,
     ImageGenerationRequest,
     InputFileNotFoundError,
+    InputRef,
     Job,
     JobKind,
     JobStatus,
@@ -660,6 +665,32 @@ def test_legacy_history_has_no_copy_and_no_backfill(
     assert not (tmp_path / "data" / "inputs").exists()
 
 
+def test_content_fault_is_typed_unsupported_content_row(tmp_path: Path) -> None:
+    """C2: content-fault (hash сходится, но не изображение) — row-код, не отказ show."""
+    root = tmp_path / "data"
+    copy = root / "inputs" / "1" / "0.png"
+    copy.parent.mkdir(parents=True)
+    # Сигнатура PNG есть, структуры нет: probe_image поднимает
+    # InvalidImageContentError внутри validate_reference_content.
+    content = b"\x89PNG\r\n\x1a\n" + b"broken"
+    copy.write_bytes(content)
+    ref = InputRef.model_validate(
+        {
+            "kind": "image",
+            "path": str(tmp_path / "source.png"),
+            "position": 0,
+            "mime_type": "image/png",
+            "size_bytes": len(content),
+            "sha256": hashlib.sha256(content).hexdigest(),
+            "managed_path": "inputs/1/0.png",
+        }
+    )
+    inspection = LocalManagedInputStorage(data_root=root).inspect(ref)
+    assert inspection.availability is InputAvailability.INVALID
+    assert inspection.reason is InputInspectionReason.UNSUPPORTED_CONTENT
+    assert inspection.path == copy
+
+
 def test_source_read_failure_precedes_job_creation(
     tmp_path: Path, repository: PeeweeJobRepository
 ) -> None:
@@ -667,3 +698,72 @@ def test_source_read_failure_precedes_job_creation(
         snapshots = snapshot_reference_images([tmp_path / "missing.png"])
         _job(repository, snapshots)
     assert repository.list_recent() == []
+
+
+@pytest.mark.parametrize(
+    "tamper,availability,reason,strict_error",
+    [
+        ("missing", InputAvailability.MISSING, None, ValueError),
+        (
+            "same_size_changed",
+            InputAvailability.INVALID,
+            InputInspectionReason.HASH_MISMATCH,
+            ValueError,
+        ),
+        ("grown", InputAvailability.INVALID, InputInspectionReason.SIZE_MISMATCH, ValueError),
+        (
+            "unreadable",
+            InputAvailability.UNREADABLE,
+            InputInspectionReason.READ_FAILED,
+            PermissionError,
+        ),
+    ],
+)
+def test_inspection_does_not_weaken_strict_resolve(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    tamper: str,
+    availability: InputAvailability,
+    reason: InputInspectionReason | None,
+    strict_error: type[Exception],
+) -> None:
+    """Карточка C2: inspect типизирует неисправность, но bytes для retry проходят resolve."""
+    if tamper == "same_size_changed":
+        # JPEG: байт в entropy-coded данных не ломает структурную проверку,
+        # поэтому строгий resolve отказывает именно по метаданным (hash).
+        source = tmp_path / "photo.jpg"
+        source.write_bytes(jpeg_bytes())
+        snapshot = snapshot_reference_images([source])[0]
+    else:
+        snapshot = _snapshots(tmp_path)[0]
+    storage = LocalManagedInputStorage(data_root=tmp_path / "data")
+    ref = storage.save(job_id=1, ref=snapshot.ref, content=snapshot.content)
+    path = storage.resolve_path(ref)
+    verified = storage.inspect(ref)
+    assert verified.availability is InputAvailability.VERIFIED
+    assert verified.reason is None and verified.path == path
+    if tamper == "missing":
+        path.unlink()
+    elif tamper == "same_size_changed":
+        content = bytearray(snapshot.content)
+        content[23] ^= 0xFF
+        path.write_bytes(bytes(content))
+    elif tamper == "grown":
+        path.write_bytes(snapshot.content + b"x")
+    else:
+        # Точечный permission fault: файл существует, но чтение запрещено.
+        original_open = Path.open
+
+        def denied(self: Path, *args: object, **kwargs: object):
+            if self == path:
+                raise PermissionError(13, "unreadable-fs-canary")
+            return original_open(self, *args, **kwargs)  # type: ignore[arg-type]
+
+        monkeypatch.setattr(Path, "open", denied)
+    inspection = storage.inspect(ref)
+    assert inspection.availability is availability
+    assert inspection.reason is reason
+    assert "canary" not in repr(inspection)
+    with pytest.raises(strict_error):
+        storage.resolve_path(ref)
+    assert snapshot.ref.path.read_bytes() == snapshot.content

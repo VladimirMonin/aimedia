@@ -28,7 +28,10 @@ Polza/FS. Источники — [08](../docs/plans/08-job-execution.md), baseli
   COMPLETED — local no-op. Unknown submit без ref не обещает recovery. FAILED
   остаётся FAILED при running observation; failed→completed разрешён только
   recovery того же ref с `recovery.previous_error`. Сохранённые partial positions
-  переиспользуются без нового файла; стоимость — snapshot, не прибавление.
+  переиспользуются без нового файла только после проверки записанных size/SHA-256
+  (карточка C3): integrity-отказ — известный `ARTIFACT_INTEGRITY_FAILED`/exit 7
+  из recoverable GET-only набора; восстановленные bytes позволяют завершить
+  следующей явной sync-попыткой. Стоимость — snapshot, не прибавление.
   `PROVIDER_INCOMPLETE_RESULT` пригодного normalized результата — recoverable
   same-ref failure; повторный count GET не требует нового POST. Zero-image
   malformed response остаётся отдельным invalid-response, без нового billing.

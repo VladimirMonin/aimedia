@@ -167,3 +167,35 @@ class RecoveryConflictError(DomainError):
     """
 
     code = DomainErrorCode.RECOVERY_CONFLICT
+
+
+class ArtifactVerificationReason(StrEnum):
+    """Фиксированные причины отказа проверки сохранённого артефакта (C3).
+
+    Коды стабильны для публичного вывода; сырые тексты FS-исключений не
+    пересекают границу порта.
+    """
+
+    MISSING = "missing"
+    NOT_REGULAR_FILE = "not_regular_file"
+    UNSAFE_PATH = "unsafe_path"
+    SIZE_MISMATCH = "size_mismatch"
+    HASH_MISMATCH = "hash_mismatch"
+    UNVERIFIABLE = "unverifiable"
+    UNREADABLE = "unreadable"
+
+
+class ArtifactVerificationError(Exception):
+    """Типизированный отказ проверки сохранённого артефакта перед reuse/commit.
+
+    Карточка C3: наличие пути само по себе недостаточно — adapter подтверждает
+    обычный файл по безопасному локатору и записанным size/SHA-256. Носит
+    фиксированный `reason`, а не сырую ошибку FS. Не `DomainError` без кода
+    CLI: application нормализует отказ в `JobError(code="ARTIFACT_INTEGRITY_FAILED")`,
+    exit 7, без новых денег и без удаления файла. Отсутствующие записанные
+    hash/size дают `unverifiable`: метаданные не подделываются по текущему файлу.
+    """
+
+    def __init__(self, reason: ArtifactVerificationReason) -> None:
+        super().__init__(reason.value)
+        self.reason = reason

@@ -24,7 +24,9 @@
 
 from __future__ import annotations
 
+import hashlib
 import os
+import stat
 import tempfile
 from collections.abc import Callable
 from pathlib import Path
@@ -37,6 +39,7 @@ from aimedia.artifacts.events import (
 from aimedia.artifacts.image import PreparedImage, convert_image, prepare_image
 from aimedia.artifacts.output import PublishedOutput, _output_directory, publish_output
 from aimedia.domain.artifacts import Artifact, ArtifactKind, ArtifactRole
+from aimedia.domain.errors import ArtifactVerificationError, ArtifactVerificationReason
 from aimedia.domain.requests import FinalFormat
 from aimedia.logging import EventLogger
 
@@ -45,6 +48,9 @@ OUTPUTS_DIRNAME = "outputs"
 
 DEFAULT_BASE_NAME = "result"
 """Безопасное имя по умолчанию: детерминировано внутри Job и уникально."""
+
+_VERIFY_CHUNK_BYTES = 64 * 1024
+"""Потоковая проверка (C3): чтение ограничено recorded size + 1, без полной загрузки."""
 
 _EXTENSION_BY_FINAL: dict[FinalFormat, str] = {
     FinalFormat.PNG: "png",
@@ -126,6 +132,53 @@ class PillowArtifactStorage:
     def exists(self, artifact: Artifact) -> bool:
         """Существует ли файл артефакта; история остаётся и после его удаления."""
         return self._resolve(artifact).exists()
+
+    def verify(self, artifact: Artifact) -> None:
+        """Подтвердить сохранённый файл по записанным size/SHA-256 (карточка C3).
+
+        Наличие пути недостаточно: файл обязан быть обычным файлом по безопасному
+        локатору и совпадать с записанными size/SHA-256. Чтение потоковое с capом
+        `recorded_size + 1`, чтобы рост файла после stat не стал скрытым
+        чтением произвольного объёма. Отсутствующие записанные hash/size —
+        `unverifiable`: метаданные не подделываются по текущему файлу. Отказ —
+        типизированная `ArtifactVerificationError` без сырого текста FS-исключения;
+        файл не удаляется и не перезаписывается.
+        """
+        try:
+            path = self._resolve(artifact)
+        except ValueError:
+            raise ArtifactVerificationError(ArtifactVerificationReason.UNSAFE_PATH) from None
+        if artifact.sha256 is None or artifact.size_bytes is None:
+            raise ArtifactVerificationError(ArtifactVerificationReason.UNVERIFIABLE)
+        try:
+            stat_result = path.stat()
+        except FileNotFoundError:
+            raise ArtifactVerificationError(ArtifactVerificationReason.MISSING) from None
+        except OSError:
+            raise ArtifactVerificationError(ArtifactVerificationReason.UNREADABLE) from None
+        if not stat.S_ISREG(stat_result.st_mode):
+            raise ArtifactVerificationError(ArtifactVerificationReason.NOT_REGULAR_FILE)
+        if stat_result.st_size != artifact.size_bytes:
+            raise ArtifactVerificationError(ArtifactVerificationReason.SIZE_MISMATCH)
+        digest = hashlib.sha256()
+        read_total = 0
+        try:
+            with path.open("rb") as stream:
+                while read_total <= artifact.size_bytes:
+                    chunk = stream.read(
+                        min(_VERIFY_CHUNK_BYTES, artifact.size_bytes + 1 - read_total)
+                    )
+                    if not chunk:
+                        break
+                    read_total += len(chunk)
+                    digest.update(chunk)
+        except OSError:
+            raise ArtifactVerificationError(ArtifactVerificationReason.UNREADABLE) from None
+        if read_total != artifact.size_bytes:
+            # Файл изменился после stat: рос или сжался между проверками.
+            raise ArtifactVerificationError(ArtifactVerificationReason.SIZE_MISMATCH)
+        if digest.hexdigest() != artifact.sha256:
+            raise ArtifactVerificationError(ArtifactVerificationReason.HASH_MISMATCH)
 
     def resolve_path(self, artifact: Artifact) -> Path:
         """Вернуть фактический путь артефакта, отклонив выход за пределы data-root."""

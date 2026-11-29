@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import os
 from collections.abc import AsyncIterator, Iterator, Sequence
 from contextlib import asynccontextmanager, contextmanager
 
@@ -97,16 +98,49 @@ class LocalApplication:
             raise InvalidParameterValueError("Job не найден")
         # Одна публичная проекция Job (presentation), плюс разрешённые
         # пользовательские file locators: их выдает только `jobs show`.
+        # История строится из SQLite и не зависит от присутствия каждого файла:
+        # неисправность одного локатора отмечается в его row (карточка C2),
+        # а отказ одной row не убирает snapshot и соседние rows.
         data = public_job_view(job)
-        data["managed_inputs"] = [
-            {"position": ref.position, "path": str(self.inputs.resolve_path(ref))}
-            for ref in job.inputs
-            if ref.managed_path is not None
-        ]
-        data["artifact_files"] = [
-            {"path": str(self.artifacts.resolve_path(a)), "exists": self.artifacts.exists(a)}
-            for a in (*(job.result.artifacts if job.result else ()), *job.artifacts)
-        ]
+        managed_inputs: list[dict[str, object]] = []
+        for ref in job.inputs:
+            # Legacy-вход без managed_path остаётся в обычных inputs без backfill.
+            if ref.managed_path is None:
+                continue
+            inspection = self.inputs.inspect(ref)
+            managed_inputs.append(
+                {
+                    "position": ref.position,
+                    "path": str(inspection.path) if inspection.path is not None else None,
+                    "availability": inspection.availability.value,
+                    "reason": inspection.reason.value if inspection.reason is not None else None,
+                }
+            )
+        data["managed_inputs"] = managed_inputs
+        artifact_files: list[dict[str, object]] = []
+        for artifact in (*(job.result.artifacts if job.result else ()), *job.artifacts):
+            try:
+                path = self.artifacts.resolve_path(artifact)
+            except ValueError:
+                # Небезопасный локатор не рекламируется через redirect.
+                artifact_files.append({"path": None, "exists": None, "availability": "invalid"})
+                continue
+            try:
+                os.stat(path)
+            except FileNotFoundError:
+                artifact_files.append(
+                    {"path": str(path), "exists": False, "availability": "missing"}
+                )
+                continue
+            except OSError:
+                # Факт существования неизвестен; это не то же самое, что отсутствие.
+                artifact_files.append(
+                    {"path": str(path), "exists": None, "availability": "unreadable"}
+                )
+                continue
+            # Проверка существования — не SHA-проверка: пригодность не утверждается.
+            artifact_files.append({"path": str(path), "exists": True, "availability": None})
+        data["artifact_files"] = artifact_files
         return data
 
     def close(self) -> None:

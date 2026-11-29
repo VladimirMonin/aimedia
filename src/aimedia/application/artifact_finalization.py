@@ -39,6 +39,10 @@ from datetime import datetime
 from pathlib import Path
 
 from aimedia.domain.artifacts import Artifact, ArtifactRole
+from aimedia.domain.errors import (
+    ArtifactVerificationError,
+    ArtifactVerificationReason,
+)
 from aimedia.domain.job import Job, JobRecovery, JobResult
 from aimedia.domain.ports import ArtifactStorage, JobRepository
 from aimedia.domain.requests import FinalFormat, JobKind
@@ -67,6 +71,22 @@ class ArtifactHistoryWriteError(Exception):
         )
         self.orphan = orphan
         self.interruption = interruption
+
+
+class PublishedArtifactIntegrityError(Exception):
+    """Файл опубликован, но его проверка не прошла (карточка C3).
+
+    Не превращается в history uncertainty: это известный локальный отказ
+    `ARTIFACT_INTEGRITY_FAILED`. `artifact` — фактически опубликованный файл
+    (его метаданные описывают записанные байты), он не удаляется и не
+    объявляется пригодным FINAL; caller фиксирует факт публикации в typed
+    failure. `reason` — фиксированный код; сырые FS-детали не выводятся.
+    """
+
+    def __init__(self, artifact: Artifact, reason: ArtifactVerificationReason) -> None:
+        super().__init__(f"Published artifact failed verification: {reason.value}")
+        self.artifact = artifact
+        self.reason = reason
 
 
 def finalize_image_artifact(
@@ -104,14 +124,21 @@ def finalize_image_artifact(
     )
     saved: Job | None = None
     interruption: KeyboardInterrupt | asyncio.CancelledError | None = None
+    verification_failure: ArtifactVerificationError | None = None
     try:
-        if not storage.exists(artifact):
-            raise ValueError("Published artifact is not verified")
+        # Финальная проверка фактических опубликованных байтов (C3): наличие
+        # файла не является подтверждением содержимого.
+        storage.verify(artifact)
         completed = _completed_job(
             job, artifact=artifact, completed_at=completed_at, recovery=recovery
         )
         saved = repository.save(completed)
         confirmed = saved is not None and saved.id == job_id and saved.status is JobStatus.COMPLETED
+    except ArtifactVerificationError as exc:
+        # Известный локальный integrity-отказ — не история и не rollback-загадка:
+        # файл опубликован и не удаляется, пригодным FINAL он не объявляется.
+        verification_failure = exc
+        confirmed = False
     except (KeyboardInterrupt, asyncio.CancelledError) as exc:
         # Carry the published snapshot to the caller without losing the original
         # interruption. A commit may already have happened; do not clean up/retry.
@@ -125,6 +152,8 @@ def finalize_image_artifact(
         return saved
     # Поднятие вне `except` исключает исходную ошибку из cause/context/traceback.
     # Отсутствие подтверждения не означает доказанный rollback транзакции.
+    if verification_failure is not None:
+        raise PublishedArtifactIntegrityError(artifact, verification_failure.reason) from None
     raise ArtifactHistoryWriteError(artifact, interruption=interruption)
 
 
@@ -167,4 +196,8 @@ def _completed_result(prior: JobResult | None, artifact: Artifact) -> JobResult:
     return prior.model_copy(update={"artifacts": (*prior.artifacts, artifact)})
 
 
-__all__ = ["ArtifactHistoryWriteError", "finalize_image_artifact"]
+__all__ = [
+    "ArtifactHistoryWriteError",
+    "PublishedArtifactIntegrityError",
+    "finalize_image_artifact",
+]

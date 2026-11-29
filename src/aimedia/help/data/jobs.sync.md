@@ -24,7 +24,16 @@ remote failed или local finalization failure — `ok:false` и соответ
 сохранённый прежний error не подменяет ошибку текущей попытки в envelope.
 
 Повторный sync COMPLETED — local no-op: без нового artifact или повторного расхода.
-Persisted partial artifacts переиспользуются. No-clobber защищает опубликованные файлы.
+Persisted partial artifacts переиспользуются только после проверки: файл обязан
+совпадать с записанными size/SHA-256. Наличие пути недостаточно: пропавший или
+изменённый артефакт даёт текущий отказ `ARTIFACT_INTEGRITY_FAILED` (exit 7) до
+нового download/publish, с фиксированной причиной `missing`, `not_regular_file`,
+`unsafe_path`, `size_mismatch`, `hash_mismatch`, `unverifiable` или `unreadable`
+в `details.reason`. Исторические артефакты без записанных hash/size читаемы в
+истории, но для reuse явно `unverifiable`. Восстановление — вернуть точные
+исходные bytes на их путь; следующая явная sync-попытка GET-only завершит Job
+без новой стоимости. Файл не удаляется и не публикуется под соседним именем.
+No-clobber защищает опубликованные файлы.
 Неизвестный исход submit без ref не восстанавливается через sync: никакого скрытого
 платного retry. Ctrl+C/timeout не означают remote cancellation.
 

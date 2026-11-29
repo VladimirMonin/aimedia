@@ -2,15 +2,56 @@
 
 from __future__ import annotations
 
+import hashlib
 import os
 import re
+from enum import StrEnum
 from pathlib import Path
+from typing import NamedTuple
 
+from aimedia.application.inputs.image_probe import InvalidImageContentError
 from aimedia.application.inputs.prepare import validate_reference_content
 from aimedia.artifacts.output import publish_output
+from aimedia.domain.errors import UnsupportedInputFormatError
 from aimedia.domain.inputs import InputRef
 
 _EXTENSION_BY_MIME = {"image/png": "png", "image/jpeg": "jpeg", "image/webp": "webp"}
+
+
+class InputAvailability(StrEnum):
+    """Публичные состояния локатора managed-копии (карточка C2).
+
+    `verified` — фактические байты совпали с записанными SHA-256/размером/MIME
+    и прошли структурную проверку; всё остальное — честная маркировка, не
+    утверждение о пригодности входа для новой генерации.
+    """
+
+    VERIFIED = "verified"
+    MISSING = "missing"
+    INVALID = "invalid"
+    UNREADABLE = "unreadable"
+
+
+class InputInspectionReason(StrEnum):
+    """Фиксированные коды причин; сырой текст FS-исключений наружу не выводится."""
+
+    SIZE_MISMATCH = "size_mismatch"
+    HASH_MISMATCH = "hash_mismatch"
+    UNSUPPORTED_CONTENT = "unsupported_content"
+    UNSAFE_PATH = "unsafe_path"
+    READ_FAILED = "read_failed"
+
+
+class ManagedInputInspection(NamedTuple):
+    """Типизированный результат узкого query-метода `inspect`.
+
+    `path` — разрешённый абсолютный локатор, если он безопасен (`None` только для
+    небезопасной структуры, чтобы history не рекламировала путь через redirect).
+    """
+
+    availability: InputAvailability
+    reason: InputInspectionReason | None
+    path: Path | None
 
 
 class LocalManagedInputStorage:
@@ -45,6 +86,84 @@ class LocalManagedInputStorage:
     def resolve_path(self, ref: InputRef) -> Path:
         # Revalidate even a model_copy/model_construct supplied by a caller.
         ref = InputRef.model_validate(ref.model_dump())
+        candidate = self._locator_candidate(ref)
+        if not candidate.is_file():
+            raise ValueError("Managed reference copy is missing")
+        assert ref.size_bytes is not None
+        if candidate.stat().st_size != ref.size_bytes:
+            raise ValueError("Managed reference copy size mismatch")
+        # Bound allocation to the recorded size even if the file grows after stat.
+        with candidate.open("rb") as stream:
+            content = stream.read(ref.size_bytes + 1)
+        validate_reference_content(ref, content)
+        return candidate
+
+    def inspect(self, ref: InputRef) -> ManagedInputInspection:
+        """Узкая типизированная доступность копии; строгий `resolve_path` не ослабляется.
+
+        Тот же безопасный локатор и то же ограниченное чтение, что у
+        `resolve_path`; ожидаемые FS/content отказы переводятся в фиксированные
+        коды `availability`/`reason`, а не в исключение. Ошибки программирования
+        не подавляются широким `except Exception`, а текст исходного исключения
+        наружу не выводится. Результат — наблюдение на момент проверки, не
+        постоянная гарантия: последующее изменение файла его не меняет.
+        """
+        ref = InputRef.model_validate(ref.model_dump())
+        try:
+            candidate = self._locator_candidate(ref)
+        except ValueError:
+            return ManagedInputInspection(
+                InputAvailability.INVALID, InputInspectionReason.UNSAFE_PATH, None
+            )
+        try:
+            stat_result = candidate.stat()
+        except FileNotFoundError:
+            # Symlink/junction в компонентах уже отклонены выше; leaf-redirect
+            # не обходится через resolve(), поэтому отсутствующий leaf — missing.
+            return ManagedInputInspection(InputAvailability.MISSING, None, candidate)
+        except OSError:
+            # Permission/access fault — не «файл отсутствует».
+            return ManagedInputInspection(
+                InputAvailability.UNREADABLE, InputInspectionReason.READ_FAILED, candidate
+            )
+        assert ref.size_bytes is not None
+        if not os.path.isfile(candidate):
+            # Паритет со строгим resolve_path: не-regular leaf — «копия отсутствует».
+            return ManagedInputInspection(InputAvailability.MISSING, None, candidate)
+        if stat_result.st_size != ref.size_bytes:
+            return ManagedInputInspection(
+                InputAvailability.INVALID, InputInspectionReason.SIZE_MISMATCH, candidate
+            )
+        try:
+            with candidate.open("rb") as stream:
+                content = stream.read(ref.size_bytes + 1)
+        except OSError:
+            return ManagedInputInspection(
+                InputAvailability.UNREADABLE, InputInspectionReason.READ_FAILED, candidate
+            )
+        if len(content) != ref.size_bytes:
+            return ManagedInputInspection(
+                InputAvailability.INVALID, InputInspectionReason.SIZE_MISMATCH, candidate
+            )
+        if hashlib.sha256(content).hexdigest() != ref.sha256:
+            return ManagedInputInspection(
+                InputAvailability.INVALID, InputInspectionReason.HASH_MISMATCH, candidate
+            )
+        try:
+            validate_reference_content(ref, content)
+        except (ValueError, InvalidImageContentError, UnsupportedInputFormatError):
+            return ManagedInputInspection(
+                InputAvailability.INVALID, InputInspectionReason.UNSUPPORTED_CONTENT, candidate
+            )
+        return ManagedInputInspection(InputAvailability.VERIFIED, None, candidate)
+
+    def _locator_candidate(self, ref: InputRef) -> Path:
+        """Общая безопасная проверка структуры managed-локатора (карточка C2).
+
+        Общая для строгого `resolve_path` и узкого `inspect`: только форма пути и
+        существующие перенаправления, без чтения байтов. Ошибка структуры —
+        `ValueError`, как раньше.
+        """
         path = ref.managed_path
         if path is None:
             raise ValueError("Reference has no managed copy")
@@ -61,15 +180,6 @@ class LocalManagedInputStorage:
             raise ValueError("Invalid managed reference path")
         candidate = self._data_root / path
         self._reject_redirects(candidate)
-        if not candidate.is_file():
-            raise ValueError("Managed reference copy is missing")
-        assert ref.size_bytes is not None
-        if candidate.stat().st_size != ref.size_bytes:
-            raise ValueError("Managed reference copy size mismatch")
-        # Bound allocation to the recorded size even if the file grows after stat.
-        with candidate.open("rb") as stream:
-            content = stream.read(ref.size_bytes + 1)
-        validate_reference_content(ref, content)
         return candidate
 
     @staticmethod
