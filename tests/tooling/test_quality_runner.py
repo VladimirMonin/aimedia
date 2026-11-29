@@ -138,3 +138,56 @@ def test_run_mode_fails_on_untouched_empty_suites(tmp_path: Path) -> None:
     assert collect_results
     assert quality.overall_exit_code(collect_results) == quality.MISSING_SUITE_EXIT_CODE
     assert report.exit_code != 0
+
+
+def test_release_checks_include_build_constraints_export_and_installed_smoke(
+    tmp_path: Path,
+) -> None:
+    """`release` = full + build в owned assets + экспорт constraints + installed smoke."""
+    checks = quality.build_checks("release", report_dir=tmp_path)
+    by_name = {check.name: check for check in checks}
+    assert list(by_name) == [
+        "ruff-lint",
+        "ruff-format",
+        "mypy",
+        "pytest",
+        "build",
+        "constraints-export",
+        "installed-smoke",
+    ]
+    assets_dir = Path(by_name["build"].args[by_name["build"].args.index("--out-dir") + 1])
+    assert assets_dir.is_absolute()
+    assert by_name["build"].args == ["uv", "--no-config", "build", "--out-dir", str(assets_dir)]
+    export = by_name["constraints-export"]
+    assert export.args == [
+        "uv",
+        "--no-config",
+        "export",
+        "--locked",
+        "--offline",
+        "--no-dev",
+        "--no-default-groups",
+        "--no-emit-project",
+        "--no-hashes",
+    ]
+    assert export.output_file == assets_dir / "runtime-constraints.txt"
+    smoke_check = by_name["installed-smoke"]
+    assert smoke_check.args[0] == sys.executable
+    assert smoke_check.args[1] == "scripts/smoke_installed.py"
+    assert smoke_check.args[smoke_check.args.index("--assets-dir") + 1] == str(assets_dir)
+    assert smoke_check.args[smoke_check.args.index("--report-dir") + 1] == str(
+        tmp_path / "installed-smoke"
+    )
+
+
+def test_run_check_writes_captured_stdout_to_output_file(tmp_path: Path) -> None:
+    """`output_file` сохраняет stdout дочернего процесса в файл constraints."""
+    target = tmp_path / "runtime-constraints.txt"
+    check = quality.Check(
+        "constraints-export",
+        [sys.executable, "-c", "print('aimedia==0.2.0')"],
+        output_file=target,
+    )
+    result = quality.run_check(check, cwd=REPO_ROOT)
+    assert result.exit_code == 0
+    assert target.read_text(encoding="utf-8") == "aimedia==0.2.0\n"

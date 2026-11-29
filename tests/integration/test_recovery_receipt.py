@@ -506,3 +506,52 @@ def test_request_fingerprint_ignores_storage_snapshot_envelope(tmp_path):
         assert request_fingerprint(flat_job.request) == envelope_hash
     finally:
         manager.close()
+
+
+GOLDEN_CANONICAL_V1 = (
+    '{"animation":true,"aspect_ratio":"16:9","background":"opaque","final_format":"gif",'
+    '"images":[],"kind":"image.generate","max_images":1,'
+    '"model":{"id":"gpt-image-2-6-sunburst"},"output_format":"gif",'
+    '"prompt":{"source_count":1,"text":"robot"},"provider":{"id":"polza"},'
+    '"provider_options":{},"quality":"high","resolution":"2K","seed":7}'
+)
+GOLDEN_REQUEST_SHA256 = "4f76956b4c73947e5bbe5cffdc5000b4dfca6be1ae635f462277e35d8cc6a738"
+
+
+def test_request_fingerprint_freezes_canonical_v1_golden():
+    """Golden fingerprint T2: канонизация v1 закреплена известным SHA-256.
+
+    Заморожены и канонический JSON (`sort_keys`, компактные разделители,
+    `exclude_none`, unicode без экранирования), и его SHA-256: любое изменение
+    канонизации ломает hash старых recovery-receipt и обнаруживается здесь, а не
+    расхождением `jobs reconcile` на чужой попытке.
+    """
+    request = ImageGenerationRequest.model_validate(
+        {
+            "kind": "image.generate",
+            "provider": {"id": "polza"},
+            "model": {"id": "gpt-image-2-6-sunburst"},
+            "prompt": {"text": "robot", "source_count": 1},
+            "images": [],
+            "aspect_ratio": "16:9",
+            "resolution": "2K",
+            "quality": "high",
+            "background": "opaque",
+            "complexity": None,
+            "final_format": "gif",
+            "output_format": "gif",
+            "animation": True,
+            "seed": 7,
+            "max_images": 1,
+            "provider_options": {},
+        }
+    )
+    canonical = json.dumps(
+        request.model_dump(mode="json", exclude_none=True),
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=False,
+    )
+    assert canonical == GOLDEN_CANONICAL_V1
+    assert hashlib.sha256(canonical.encode("utf-8")).hexdigest() == GOLDEN_REQUEST_SHA256
+    assert request_fingerprint(request) == GOLDEN_REQUEST_SHA256

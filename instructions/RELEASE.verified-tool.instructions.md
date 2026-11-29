@@ -138,8 +138,13 @@ lint/format/mypy, сбор каждого обязательного suite, по
 `_TYPER_FORCE_DISABLE_TERMINAL=1` допустим по действующему CI/TEST-контракту, с явным
 указанием в evidence, без удаления ANSI из результата или ослабления assertions.
 Сохрани argv/cwd/raw exit каждого check и summary/stdout/stderr. SKIPPED ≠ PASSED.
-`tests/live` и плановые `scripts/verify_tool_install.py`/`smoke_installed.py` не считай
+`tests/live` и плановый `scripts/verify_tool_install.py` не считай
 существующей реализацией: сверяй дерево, не запускай отсутствующие scripts.
+Installed local smoke реализован `scripts/smoke_installed.py` (disposable venv,
+wheel/sdist/constraints, CLI вне checkout, PYTHONPATH только guard-каталог,
+ожидания — замороженный `tests/fixtures/release/expected_cli_contract.json`, без
+платных вызовов); он входит в `quality.py release`, отдельный ручной запуск
+допустим тем же скриптом.
 
 ## 4. Installed local smoke и отдельно разрешённый live
 

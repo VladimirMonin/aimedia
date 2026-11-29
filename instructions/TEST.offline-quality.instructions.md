@@ -22,7 +22,15 @@ uv run --locked --no-env-file python scripts/quality.py release --report-dir art
 - `quick` — Ruff lint + format check, mypy, обязательные suites.
 - `full` — то же плюс coverage по `aimedia` (branch measurement); `--report-dir`
   сохраняет `summary.json`, `stdout.txt`, `stderr.txt`.
-- `release` — `full` плюс сборка distributions (`uv build`).
+- `release` — `full` плюс релизный инструментарий последовательными шагами:
+  `uv --no-config build --out-dir artifacts/release-assets` (wheel/sdist в owned
+  assets), `uv --no-config export --locked --offline --no-dev --no-default-groups
+  --no-emit-project --no-hashes` с сохранением stdout в owned
+  `runtime-constraints.txt` и installed smoke `scripts/smoke_installed.py`
+  (disposable venv, установка wheel с constraints, CLI-приёмка вне checkout по
+  замороженному `tests/fixtures/release/expected_cli_contract.json`; без платных
+  вызовов и без пользовательского data-root). Каждый шаг читает ассеты
+  предыдущих, поэтому порядок шагов фиксирован.
 
 JUnit/coverage XML и live-evidence добавляются вместе с соответствующими suites
 на следующих этапах; сейчас их в harness нет.

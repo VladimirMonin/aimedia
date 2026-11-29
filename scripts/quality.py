@@ -49,6 +49,11 @@ REQUIRED_SUITES: tuple[str, ...] = (
 # Отдельный код возврата, когда обязательный набор тестов отсутствует.
 MISSING_SUITE_EXIT_CODE = 66
 
+# Owned каталог релизных ассетов: сюда `uv build` кладёт wheel/sdist, а
+# `uv export` — `runtime-constraints.txt`; их же принимает installed smoke.
+# Каталог принадлежит harness и в Git/публикацию не входит.
+RELEASE_ASSETS_DIR = REPO_ROOT / "artifacts" / "release-assets"
+
 
 @dataclass(frozen=True)
 class Check:
@@ -57,6 +62,8 @@ class Check:
     name: str
     args: list[str]
     required: bool = True
+    # Куда сохранить stdout проверки (например `runtime-constraints.txt`).
+    output_file: Path | None = None
 
 
 @dataclass
@@ -129,6 +136,9 @@ def run_check(check: Check, *, cwd: Path) -> CheckResult:
         shell=False,
     )
     duration_ms = int((time.monotonic() - started) * 1000)
+    if check.output_file is not None:
+        check.output_file.parent.mkdir(parents=True, exist_ok=True)
+        check.output_file.write_text(completed.stdout, encoding="utf-8")
     return CheckResult(
         name=check.name,
         command=" ".join(check.args),
@@ -225,8 +235,19 @@ def run_collect_gate(*, cwd: Path) -> list[CheckResult]:
     return [run_suite_collect_check(suite, cwd=cwd) for suite in REQUIRED_SUITES]
 
 
-def build_checks(mode: str) -> list[Check]:
-    """Собрать список команд для режима."""
+def build_checks(
+    mode: str,
+    *,
+    assets_dir: Path = RELEASE_ASSETS_DIR,
+    report_dir: Path | None = None,
+) -> list[Check]:
+    """Собрать список команд для режима.
+
+    `release` = `full` + build (wheel/sdist в owned `assets_dir`) + экспорт
+    runtime-constraints + installed smoke (`scripts/smoke_installed.py`:
+    disposable venv, установка wheel, CLI вне checkout). Шаги идут строго
+    последовательно: smoke читает ассеты предыдущих шагов.
+    """
     checks: list[Check] = [
         Check("ruff-lint", [sys.executable, "-m", "ruff", "check", "."]),
         Check("ruff-format", [sys.executable, "-m", "ruff", "format", "--check", "."]),
@@ -235,7 +256,7 @@ def build_checks(mode: str) -> list[Check]:
 
     if mode == "quick":
         checks.append(Check("pytest", _pytest_args()))
-    elif mode == "full":
+    elif mode in {"full", "release"}:
         checks.append(
             Check(
                 "pytest",
@@ -248,20 +269,36 @@ def build_checks(mode: str) -> list[Check]:
                 ),
             )
         )
-    elif mode == "release":
-        checks.append(
-            Check(
-                "pytest",
-                _pytest_args(
-                    [
-                        "--cov=aimedia",
-                        "--cov-branch",
-                        "--cov-report=term-missing",
-                    ]
-                ),
+        if mode == "release":
+            checks.append(
+                Check("build", ["uv", "--no-config", "build", "--out-dir", str(assets_dir)])
             )
-        )
-        checks.append(Check("build", ["uv", "build"]))
+            checks.append(
+                Check(
+                    "constraints-export",
+                    [
+                        "uv",
+                        "--no-config",
+                        "export",
+                        "--locked",
+                        "--offline",
+                        "--no-dev",
+                        "--no-default-groups",
+                        "--no-emit-project",
+                        "--no-hashes",
+                    ],
+                    output_file=assets_dir / "runtime-constraints.txt",
+                )
+            )
+            smoke_args = [
+                sys.executable,
+                "scripts/smoke_installed.py",
+                "--assets-dir",
+                str(assets_dir),
+            ]
+            if report_dir is not None:
+                smoke_args.extend(["--report-dir", str(report_dir / "installed-smoke")])
+            checks.append(Check("installed-smoke", smoke_args))
     else:  # pragma: no cover - защита от неизвестного режима
         raise ValueError(f"Неизвестный режим: {mode}")
     return checks
@@ -285,7 +322,7 @@ def run_mode(mode: str, *, root: Path = REPO_ROOT, report_dir: Path | None = Non
 
     sanitize_process_env()
     results.extend(run_collect_gate(cwd=root))
-    results.extend(run_checks(build_checks(mode), cwd=root))
+    results.extend(run_checks(build_checks(mode, report_dir=report_dir), cwd=root))
     exit_code = overall_exit_code(results)
     report = RunReport(mode=mode, exit_code=exit_code, results=results)
 
