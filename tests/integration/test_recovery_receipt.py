@@ -181,6 +181,50 @@ def test_request_fingerprint_ignores_absent_none_defaults():
     assert len(request_fingerprint(old)) == 64
 
 
+def test_request_fingerprint_treats_complexity_as_new_optional_field(tmp_path):
+    """Согласование M1/C1: новое поле `complexity` не меняет hash старого запроса.
+
+    Отсутствующее в старом snapshot поле и явное `None` выпадают из канона
+    (`exclude_none`); явная complexity меняет fingerprint. Исторический flat
+    `request_json` без поля читается с прежним hash — ветка flat == envelope
+    сохранена для нового optional-поля.
+    """
+    base = {
+        "kind": "image.generate",
+        "provider": {"id": "polza"},
+        "model": {"id": "gpt-image-2-6-sunburst"},
+        "prompt": {"text": "robot", "source_count": 1},
+        "images": [],
+    }
+    old = ImageGenerationRequest.model_validate(base)  # snapshot до появления `complexity`
+    explicit_none = ImageGenerationRequest.model_validate({**base, "complexity": None})
+    explicit = ImageGenerationRequest.model_validate({**base, "complexity": "high"})
+
+    expected = request_fingerprint(old)
+    assert request_fingerprint(explicit_none) == expected
+    assert request_fingerprint(explicit) != expected
+
+    root, repo, manager = open_rig(tmp_path)
+    try:
+        created = create_created_job(repo, request=old)
+        envelope_hash = request_fingerprint(repo.get(created.id).request)
+        legacy = json.dumps(
+            old.model_dump(mode="json", exclude_none=True),
+            ensure_ascii=False,
+            separators=(",", ":"),
+            sort_keys=True,
+        )
+        assert "complexity" not in json.loads(legacy)
+        manager.database.execute_sql(
+            'UPDATE "jobs" SET "request_json" = ? WHERE "id" = ?', (legacy, created.id)
+        )
+        flat_job = repo.get(created.id)
+        assert flat_job.request.complexity is None
+        assert request_fingerprint(flat_job.request) == envelope_hash == expected
+    finally:
+        manager.close()
+
+
 @pytest.mark.parametrize(
     "remote_state",
     [ProviderJobState.COMPLETED, ProviderJobState.FAILED, ProviderJobState.CANCELLED],

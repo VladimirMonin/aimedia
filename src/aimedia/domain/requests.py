@@ -58,10 +58,14 @@ class JobRequest(DomainModel):
 class ImageGenerationRequest(JobRequest):
     """Запрос генерации изображения — основной тип v0.1.
 
-    Допустимые значения `resolution`, `aspect_ratio`, `quality` и `background`
-    определяет Model Registry: домен хранит запрошенное значение, а не список
-    разрешённых (решение baseline D08). `background` — опциональный control
-    GPT Image 2.6: `None` означает «не выбран», неявный default не подставляется.
+    Допустимые значения `resolution`, `aspect_ratio`, `quality`, `background` и
+    `complexity` определяет Model Registry: домен хранит запрошенное значение, а
+    не список разрешённых (решение baseline D08). `background` — опциональный
+    control GPT Image 2.6: `None` означает «не выбран», неявный default не
+    подставляется. `complexity` — canonical control M1: `None` означает «не
+    выбран явно», допустимые значения route-scoped из effective `ParameterSpec`,
+    неявный перевод и общий default запрещены; в Polza wire mapping поле пока не
+    включается (M2/M3).
     """
 
     kind: Literal[JobKind.IMAGE_GENERATE] = JobKind.IMAGE_GENERATE
@@ -73,6 +77,7 @@ class ImageGenerationRequest(JobRequest):
     resolution: str | None = None
     quality: str | None = None
     background: str | None = None
+    complexity: str | None = None
 
     # Финальный локальный формат (CLI `--format`) и, отдельно, параметр output
     # provider. Совпадать они не обязаны.

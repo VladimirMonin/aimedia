@@ -556,7 +556,11 @@ def test_openrouter_capabilities_are_per_endpoint_not_union(tmp_path: Path) -> N
 
 
 def test_openrouter_presence_without_capabilities_blocks_candidate(tmp_path: Path) -> None:
-    """Модель в каталоге без per-endpoint capabilities → candidate блокируется."""
+    """Модель в каталоге без per-endpoint capabilities → `incomplete` и блок кандидата.
+
+    Присутствие в каталоге ≠ разобранные endpoint metadata (M4A): по одному
+    факту присутствия `found` не заявляется, candidate явно блокируется.
+    """
     report, _ = _run(
         tmp_path,
         {
@@ -567,12 +571,56 @@ def test_openrouter_presence_without_capabilities_blocks_candidate(tmp_path: Pat
         },
     )
     target = _target(report, "openrouter", SUNBURST)
-    assert target.status == refresh.TargetStatus.FOUND  # type: ignore[attr-defined]
+    assert target.status == refresh.TargetStatus.INCOMPLETE  # type: ignore[attr-defined]
+    assert target.status is not refresh.TargetStatus.NOT_FOUND  # type: ignore[attr-defined]
+    assert any("endpoint metadata не разобраны" in reason for reason in target.reasons)
     entry = next(
         c for c in report.candidates if c.provider == "openrouter" and c.remote_model_id == SUNBURST
     )
     assert entry.blocked
     assert any("per-endpoint capabilities" in reason for reason in entry.blocked_reasons)
+
+
+def test_shape_mismatch_is_incomplete_with_blocked_candidate(tmp_path: Path) -> None:
+    """HTTP 200 с изменённой формой ответа → `incomplete` (candidate blocked), не found/not_found.
+
+    Несовпадение формата ≠ found даже при присутствии модели и разобранных
+    данных каталога. `not_found` остаётся только за подтверждённым 404 + полным
+    сканом: FLARE (404 + полный скан) — not_found, mismatch-таргеты — incomplete.
+    """
+    changed_detail = {"result": {"model": SUNBURST, "controls": production_equal_parameters()}}
+    changed_endpoints = {"data": {"id": SUNBURST, "caps": [{"provider_name": "openai"}]}}
+    report, _ = _run(
+        tmp_path,
+        {
+            refresh.polza_model_detail_url(SUNBURST): (  # type: ignore[attr-defined]
+                200,
+                _body(changed_detail),
+            ),
+            refresh.polza_catalog_url(1): (  # type: ignore[attr-defined]
+                200,
+                _body(polza_catalog_payload([(SUNBURST, production_equal_parameters())], total=1)),
+            ),
+            refresh.openrouter_endpoints_url(SUNBURST): (  # type: ignore[attr-defined]
+                200,
+                _body(changed_endpoints),
+            ),
+            refresh.openrouter_images_catalog_url(): (  # type: ignore[attr-defined]
+                200,
+                _body(openrouter_catalog_payload([SUNBURST])),
+            ),
+        },
+    )
+    for provider in ("polza", "openrouter"):
+        target = _target(report, provider, SUNBURST)
+        assert target.status == refresh.TargetStatus.INCOMPLETE  # type: ignore[attr-defined]
+        assert any("форма ответа не распознана" in reason for reason in target.reasons)
+        assert any("endpoint metadata не разобраны" in reason for reason in target.reasons)
+        entry = next(
+            c for c in report.candidates if c.provider == provider and c.remote_model_id == SUNBURST
+        )
+        assert entry.blocked
+    assert _target(report, "polza", FLARE).status == refresh.TargetStatus.NOT_FOUND  # type: ignore[attr-defined]
 
 
 def test_openrouter_absence_is_not_found_with_complete_catalog(tmp_path: Path) -> None:

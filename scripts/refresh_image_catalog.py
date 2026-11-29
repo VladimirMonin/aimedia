@@ -808,11 +808,37 @@ def evaluate_target(
     production: Sequence[ModelRecord],
     checked_at: str,
 ) -> tuple[TargetResult, CandidateEntry | None]:
-    """Свести наблюдения к статусу found/changed/not_found/incomplete."""
+    """Свести наблюдения к статусу found/changed/not_found/incomplete.
+
+    Присутствие модели ≠ разобранные endpoint metadata (M4A): блокированный
+    кандидат (данных для mapping недостаточно) даёт `incomplete`, а не `found`;
+    `not_found` остаётся только за доказанным отсутствием.
+    """
     match = find_production_binding(production, provider, remote_model_id)
     if observation is not None:
         sources = tuple(dict.fromkeys((*sources, observation.source)))
         candidate = build_candidate(provider, remote_model_id, observation, match)
+        if candidate.blocked:
+            return (
+                TargetResult(
+                    provider,
+                    remote_model_id,
+                    route,
+                    TargetStatus.INCOMPLETE,
+                    notes
+                    + (
+                        "модель присутствует, но endpoint metadata не разобраны — "
+                        "found не заявляется",
+                    ),
+                    observation.parameters,
+                    observation.route_endpoints,
+                    observation.or_endpoints,
+                    observation.pricing,
+                    sources,
+                    checked_at,
+                ),
+                candidate,
+            )
         changed = match is not None and bool(candidate.fields)
         return (
             TargetResult(
@@ -993,11 +1019,13 @@ def run_refresh(
         )
         notes: list[str] = []
         observation: ModelObservation | None = None
+        detail_shape_unrecognized = False
         if detail is not None:
             observation = ModelObservation(
                 detail.parameters, detail.endpoints, (), detail.pricing, detail_url
             )
         elif detail_outcome.kind is FetchKind.OK:
+            detail_shape_unrecognized = True
             notes.append("detail: форма ответа не распознана — данные неполны")
         elif detail_outcome.status == 404:
             notes.append("detail: 404")
@@ -1006,11 +1034,17 @@ def run_refresh(
         if openapi_summary is None:
             notes.append("OpenAPI не получен/не разобран: route evidence неполна")
         if observation is None and remote_model_id in catalog_items:
-            item = catalog_items[remote_model_id]
-            observation = ModelObservation(
-                item.parameters, item.endpoints, (), None, item_sources[remote_model_id]
-            )
-            notes.append("модель найдена в каталоге: наблюдение по записи каталога")
+            if detail_shape_unrecognized:
+                # Несовпадение формата detail ≠ found: присутствие в каталоге
+                # фиксируется presence-only наблюдением, candidate блокируется.
+                observation = ModelObservation(None, None, (), None, item_sources[remote_model_id])
+                notes.append("модель присутствует в каталоге: endpoint metadata не разобраны")
+            else:
+                item = catalog_items[remote_model_id]
+                observation = ModelObservation(
+                    item.parameters, item.endpoints, (), None, item_sources[remote_model_id]
+                )
+                notes.append("модель найдена в каталоге: наблюдение по записи каталога")
         absence_proven = (
             detail_outcome.status == 404 and scan_complete and remote_model_id not in catalog_items
         )

@@ -158,6 +158,7 @@ def _request(
     max_images: int = 1,
     aspect_ratio: str | None = None,
     quality: str | None = None,
+    complexity: str | None = None,
 ) -> ImageGenerationRequest:
     return ImageGenerationRequest(
         provider=ProviderRef(id=provider_id),
@@ -169,6 +170,7 @@ def _request(
         max_images=max_images,
         aspect_ratio=aspect_ratio,
         quality=quality,
+        complexity=complexity,
     )
 
 
@@ -567,6 +569,57 @@ def test_quality_values_come_from_effective_parameter_spec() -> None:
     assert validate_model_request(free_model, _request(quality="ultra")).request.quality == "ultra"
     with pytest.raises(UnsupportedParameterError):
         validate_model_request(_effective(parameters={}), _request(quality="low"))
+
+
+def test_complexity_none_passes_without_changing_request() -> None:
+    """`complexity=None` — control не выбран явно: запрос проходит без изменений.
+
+    `None` не требует параметра у binding и не получает неявного default
+    (canonical controls, M1): ни заявленный, ни незаявленный route его не меняет.
+    """
+    declared = _effective(
+        parameters={"complexity": ParameterSpec(type=ParameterType.ENUM, values=("low", "high"))}
+    )
+    request = _request()
+
+    validated = validate_model_request(declared, request)
+
+    assert validated.request is request
+    assert request.complexity is None
+    assert validate_model_request(_effective(parameters={}), _request()).request.complexity is None
+
+
+def test_complexity_value_lands_in_request_dto_and_enum_comes_from_binding() -> None:
+    """Явная поддержанная complexity принимается и остаётся в request DTO.
+
+    Допустимые значения — из effective `ParameterSpec` выбранного binding
+    (route-scoped), как у quality в M1; иное значение — типизированный отказ.
+    """
+    effective = _effective(
+        parameters={"complexity": ParameterSpec(type=ParameterType.ENUM, values=("low", "high"))}
+    )
+
+    validated = validate_model_request(effective, _request(complexity="high"))
+
+    assert validated.request.complexity == "high"
+    with pytest.raises(InvalidParameterValueError) as excinfo:
+        validate_model_request(effective, _request(complexity="ultra"))
+    assert excinfo.value.details == {
+        "parameter": "complexity",
+        "value": "ultra",
+        "allowed": ["low", "high"],
+    }
+
+
+def test_complexity_unsupported_on_route_is_rejected_before_submit() -> None:
+    """Явная complexity на binding без параметра — отказ до POST (`submit_count == 0`)."""
+    effective = _effective(parameters={"resolution": _resolution_enum()})
+
+    submits, error = _submit_count_after_validation(effective, _request(complexity="high"))
+
+    assert submits == 0
+    assert isinstance(error, UnsupportedParameterError)
+    assert error.details["parameter"] == "complexity"
 
 
 def test_alias_resolves_to_canonical_and_is_accepted() -> None:
