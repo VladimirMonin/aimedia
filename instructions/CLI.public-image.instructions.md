@@ -29,8 +29,9 @@ CLI не выполняет HTTP/ORM запросы напрямую и не р�
   help, costs, общие ошибки) остаются под `redact`, глобальный флаг пропуска
   редакции для произвольного словаря не вводится.
 - Exit codes: 0 success, 1 unexpected, 2 argv, 3 validation, 4 provider/config,
-  5 remote failure, 6 timeout, 7 local files/artifacts, 8 storage, 9 partial batch,
-  130 interrupt; 130 не означает remote cancel.
+  5 remote failure, 6 timeout, 7 local files/artifacts, 8 storage (занятость Job —
+  отдельный код `JOB_OWNED`, не `DATABASE_ERROR`), 9 partial batch, 130 interrupt;
+  130 не означает remote cancel.
 - Команды: image generate/batch; jobs recent (list alias)/show/search/retry/sync/reconcile/costs;
   models list/show; providers list; config init/show/validate; help/version/--help.
   `jobs reconcile JOB_ID --receipt FILE` принимает только сохранённый полный
@@ -55,6 +56,9 @@ CLI не выполняет HTTP/ORM запросы напрямую и не р�
   и result artifact paths/hashes/metadata; файлов/OCR/embeddings он не читает.
   Sync presentation использует текущий `SyncResult.error`, а не старый `Job.error`:
   новое provider/remote/local failure — false/4/5/7, old FAILED running observation — true/0.
+  Sync-many — одна application operation для `ID`/`--all`; `error` — первый failure
+  стабильного порядка выбора, `error.details.attempts` несёт безопасные
+  `{job_id, error}` каждой попытки (`error:null` у успешной), `data` — список snapshots.
   Ожидаемые SQLite connect/search ошибки нормализуются в storage, не ORM в CLI;
   неожиданные programming exceptions остаются INTERNAL/1.
 - Config хранит только secret reference; ключ не передаётся в argv/TOML/БД/logs.

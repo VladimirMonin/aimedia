@@ -225,16 +225,14 @@ class LocalApplication:
         )
 
     @asynccontextmanager
-    async def network(
-        self, *, allow_experimental: bool = False, base_name: str | None = None
-    ) -> AsyncIterator[ImageServices]:
+    async def network(self, *, allow_experimental: bool = False) -> AsyncIterator[ImageServices]:
         downloader = PolzaArtifactDownloader(max_artifact_bytes=MAX_ARTIFACT_BYTES)
         try:
             async with httpx.AsyncClient(
                 timeout=30.0, trust_env=False, follow_redirects=False
             ) as client:
                 with self.services(
-                    client, downloader, allow_experimental=allow_experimental, base_name=base_name
+                    client, downloader, allow_experimental=allow_experimental
                 ) as services:
                     yield services
         finally:
@@ -247,14 +245,15 @@ class LocalApplication:
         downloader: PolzaArtifactDownloader,
         *,
         allow_experimental: bool = False,
-        base_name: str | None = None,
     ) -> Iterator[ImageServices]:
         logging.getLogger("httpx").setLevel(logging.WARNING)
         yield ImageServices(
             repository=self.history(),
             inputs=self.inputs,
             artifacts=self.artifacts,
-            prepare=lambda request: self.prepare_provider(
+            # Base-name приходит от intent операции (generate --name или сохранённый
+            # output intent retry), а не от composition context (C4).
+            prepare=lambda request, base_name: self.prepare_provider(
                 request, client, allow_experimental=allow_experimental, base_name=base_name
             ),
             sync_gateway=lambda job: self.sync_gateway(job, client),

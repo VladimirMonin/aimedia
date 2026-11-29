@@ -96,7 +96,7 @@ async def generate_image(
     repository: JobRepository,
     input_storage: ManagedInputStorage,
     artifact_storage: ArtifactStorage,
-    prepare_provider: Callable[[ImageGenerationRequest], ImageExecutionSetup],
+    prepare_provider: Callable[[ImageGenerationRequest, str | None], ImageExecutionSetup],
     download: Callable[[RemoteArtifact], Awaitable[bytes]],
     prompt_sources: Sequence[PromptSource] = (),
     poll_interval: float = 1.0,
@@ -177,7 +177,9 @@ async def generate_image(
 
     def validate(prepared: ImageGenerationRequest) -> None:
         nonlocal setup
-        setup = prepare_provider(prepared)
+        # Base-name проверяется по переданному intent операции, а не по имени
+        # composition context: оба источника имени проходят один provider preflight (C4).
+        setup = prepare_provider(prepared, base_name)
         if (
             setup.binding.provider_id != prepared.provider.id
             or setup.gateway.provider_id != prepared.provider.id

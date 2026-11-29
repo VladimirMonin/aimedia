@@ -165,7 +165,7 @@ class Rig:
         self.setup = self.prepare
         self.downloader = self.download
 
-    def prepare(self, request):
+    def prepare(self, request, base_name=None):
         created = self.repo.list_recent()[0]
         assert created.status is JobStatus.CREATED and created.id > 0
         assert created.compiled_prompt == self.prompt.compiled
@@ -805,7 +805,7 @@ def test_real_polza_gateway_composed_after_created_uses_managed_transport(tmp_pa
 
         async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
 
-            def prepare(request):
+            def prepare(request, base_name=None):
                 rig.prepare(request)
                 effective = ModelResolver([record]).resolve(request.model.id, request.provider.id)
                 validate_model_request(effective, request)
@@ -887,7 +887,7 @@ def test_documented_async_ack_is_durable_before_get_and_finalizes(
 
         async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
 
-            def prepare(request):
+            def prepare(request, base_name=None):
                 rig.prepare(request)
                 validate_model_request(effective, request)
                 return ImageExecutionSetup(
@@ -960,7 +960,7 @@ def test_documented_async_unknown_submit_has_no_invented_ref_billing_or_artifact
 
         async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
 
-            def prepare(request):
+            def prepare(request, base_name=None):
                 rig.prepare(request)
                 return ImageExecutionSetup(
                     binding=ProviderModelBinding(
@@ -1020,7 +1020,7 @@ def test_documented_async_known_ref_timeout_restarts_with_get_only_sync(tmp_path
 
         async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
 
-            def prepare(request):
+            def prepare(request, base_name=None):
                 rig.prepare(request)
                 return ImageExecutionSetup(
                     binding=ProviderModelBinding(
@@ -1082,7 +1082,7 @@ def test_documented_async_known_ref_timeout_restarts_with_get_only_sync(tmp_path
                     download=rig.download,
                     claim=lambda job_id: claim_job(rig.root, job_id),
                 )
-                return await sync_image(failed.id, services, gateway)
+                return await sync_image(failed.id, services)
 
         recovered = asyncio.run(restart())
         assert recovered.error is None and recovered.job.status is JobStatus.COMPLETED
@@ -1200,7 +1200,7 @@ def test_safe_http_diagnostics_persist_failed_job_and_reopen(tmp_path, stage):
 
     rig, manager = make_rig(tmp_path, Rejected(asynchronous=stage == "result"))
     if stage == "preparation":
-        rig.setup = lambda _: rig.provider.reject()
+        rig.setup = lambda _request, _name: rig.provider.reject()
     if stage == "finalization":
 
         async def failed_download(_):

@@ -220,7 +220,8 @@ def test_subprocess_sigint_retains_ref_then_explicit_sync_has_no_post(tmp_path):
             timeout=30,
         )
         assert contender.returncode == 8, (contender.stdout, contender.stderr)
-        assert json.loads(contender.stdout)["error"]["code"] == "DATABASE_ERROR"
+        # C5: обычная занятость — отдельный код JOB_OWNED, не повреждение БД.
+        assert json.loads(contender.stdout)["error"]["code"] == "JOB_OWNED"
         assert (tmp_path / "methods.txt").read_bytes() == observed_before
     finally:
         (tmp_path / "release").write_text("release")

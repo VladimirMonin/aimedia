@@ -28,6 +28,7 @@ from aimedia.domain.job import Job
 from aimedia.domain.refs import ModelRef, ProviderRef
 from aimedia.domain.requests import ImageGenerationRequest, JobKind
 from aimedia.storage.database import DatabaseManager
+from aimedia.storage.ownership import claim_job
 from aimedia.storage.repository import PeeweeJobRepository
 
 MODEL = "qwen-image-2-1"
@@ -638,7 +639,14 @@ def test_sync_reports_artifact_integrity_failure(tmp_path, offline_cli, monkeypa
     failed_sync = invoke(runner, ["jobs", "sync", str(failed["id"])], 7)
     assert not failed_sync["ok"]
     assert failed_sync["error"]["code"] == "ARTIFACT_INTEGRITY_FAILED"
-    assert failed_sync["error"]["details"] == {"reason": "missing"}
+    assert failed_sync["error"]["details"]["reason"] == "missing"
+    # C5: исход каждой попытки виден отдельно от первого failure envelope.
+    assert failed_sync["error"]["details"]["attempts"] == [
+        {
+            "job_id": failed["id"],
+            "error": failed_sync["error"] | {"details": {"reason": "missing"}},
+        }
+    ]
     observed = failed_sync["data"][0]
     # Current integrity failure не подменяет прежний FAILED error и подтверждённые факты.
     assert observed["status"] == "failed"
@@ -697,7 +705,15 @@ def test_sync_reports_current_failure_not_previous_job_error(
     assert not failed["ok"] and failed["error"]["code"] == error_code
     if mode == "unauthorized":
         assert failed["error"]["provider_code"] == "api_key_revoked"
-        assert failed["error"]["details"] == {"http_status": 401, "reason": "noProvidersForModel"}
+        assert failed["error"]["details"]["http_status"] == 401
+        assert failed["error"]["details"]["reason"] == "noProvidersForModel"
+        # C5: исход попытки — тот же текущий error без вложенного списка attempts.
+        [attempt] = failed["error"]["details"]["attempts"]
+        assert attempt["job_id"] == original.id
+        assert attempt["error"] == {
+            **failed["error"],
+            "details": {"http_status": 401, "reason": "noProvidersForModel"},
+        }
     observed = failed["data"][0]
     assert observed["status"] == "failed"
     assert observed["remote_ref"] == original.remote_ref.model_dump(mode="json")
@@ -711,6 +727,227 @@ def test_sync_reports_current_failure_not_previous_job_error(
     assert (
         subprocess_cli(tmp_path, ["jobs", "show", str(original.id)])["error"] == observed["error"]
     )
+
+
+def test_retry_preserves_out_name_and_original_without_clobber(tmp_path, offline_cli):
+    """C4: retry наследует out/name/keep-original; занятое имя получает suffix."""
+    runner, server, _ = offline_cli
+    out_dir = tmp_path / "shots"
+    out_dir.mkdir()
+    args = [
+        "image",
+        "generate",
+        "--model",
+        MODEL,
+        "--allow-experimental",
+        "--prompt",
+        "robot",
+        "--format",
+        "webp",
+        "--keep-original",
+        "--name",
+        "character",
+        "--out",
+        str(out_dir),
+    ]
+    original = invoke(runner, args)["data"]["job"]
+    assert original["status"] == "completed"
+    first = {path.name: path.read_bytes() for path in out_dir.iterdir()}
+    assert set(first) == {"character.webp", "character_original.png"}
+    retried = invoke(runner, ["jobs", "retry", str(original["id"]), "--allow-experimental"])[
+        "data"
+    ]["job"]
+    assert retried["id"] != original["id"]
+    assert retried["relation"] == {"parent_job_id": original["id"], "type": "retry_of"}
+    assert retried["result"]["metadata"]["output"] == {
+        "directory": str(out_dir),
+        "base_name": "character",
+        "keep_original": True,
+    }
+    assert [artifact["role"] for artifact in retried["result"]["artifacts"]] == [
+        "original",
+        "final",
+    ]
+    # Занятое имя не перезаписывается: no-clobber suffix, исходные bytes не тронуты.
+    after = {path.name: path.read_bytes() for path in out_dir.iterdir()}
+    assert set(after) == {
+        "character.webp",
+        "character_original.png",
+        "character_002.webp",
+        "character_original_002.png",
+    }
+    assert after["character.webp"] == first["character.webp"]
+    assert after["character_original.png"] == first["character_original.png"]
+    # Исходный Job финансово и содержательно неизменён.
+    shown = subprocess_cli(tmp_path, ["jobs", "show", str(original["id"])])
+    assert shown["cost"] == original["cost"]
+    assert shown["result"]["artifacts"] == original["result"]["artifacts"]
+    assert sum(method == "POST" for method, _ in server.calls) == 2
+
+
+def test_retry_missing_original_output_dir_never_posts(tmp_path, offline_cli):
+    """C4: исчезнувший explicit out — FAILED нового Job до POST, без managed fallback."""
+    runner, server, _ = offline_cli
+    out_dir = tmp_path / "gone"
+    out_dir.mkdir()
+    original = invoke(
+        runner,
+        [
+            "image",
+            "generate",
+            "--model",
+            MODEL,
+            "--allow-experimental",
+            "--prompt",
+            "robot",
+            "--name",
+            "character",
+            "--out",
+            str(out_dir),
+        ],
+    )["data"]["job"]
+    for path in out_dir.iterdir():
+        path.unlink()
+    out_dir.rmdir()
+    posts = sum(method == "POST" for method, _ in server.calls)
+    failed = invoke(runner, ["jobs", "retry", str(original["id"]), "--allow-experimental"], 7)[
+        "data"
+    ]["job"]
+    assert failed["id"] != original["id"]
+    assert failed["relation"] == {"parent_job_id": original["id"], "type": "retry_of"}
+    assert failed["status"] == "failed" and failed["error"] is not None
+    # Ни одного POST и никакого скрытого переключения на managed output.
+    assert sum(method == "POST" for method, _ in server.calls) == posts
+    assert not list((tmp_path / "data" / "outputs").rglob("*"))
+    shown = subprocess_cli(tmp_path, ["jobs", "show", str(original["id"])])
+    assert shown["status"] == "completed" and shown["cost"] == original["cost"]
+
+
+def test_sync_all_reports_busy_and_completed_outcomes(tmp_path, offline_cli):
+    """C5: занятость одного Job не прерывает sync-all; busy — JOB_OWNED, не FAILED."""
+    runner, server, _ = offline_cli
+    server.mode = "running"
+    ready = invoke(
+        runner,
+        [
+            "image",
+            "generate",
+            "--model",
+            MODEL,
+            "--allow-experimental",
+            "--prompt",
+            "robot",
+            "--poll-interval",
+            "0.01",
+            "--wait-timeout",
+            "0.025",
+        ],
+        6,
+    )["data"]["job"]
+    busy = invoke(
+        runner,
+        [
+            "image",
+            "generate",
+            "--model",
+            MODEL,
+            "--allow-experimental",
+            "--prompt",
+            "robot",
+            "--poll-interval",
+            "0.01",
+            "--wait-timeout",
+            "0.025",
+        ],
+        6,
+    )["data"]["job"]
+    with DatabaseManager(tmp_path / "data" / "database.sqlite3") as manager:
+        repository = PeeweeJobRepository(manager)
+        busy_submitted = repository.save(
+            Job.model_validate(
+                {
+                    **repository.get(busy["id"]).model_dump(),
+                    "status": "submitted",
+                    "error": None,
+                    "completed_at": None,
+                }
+            )
+        )
+    server.mode = "complete"
+    posts = sum(method == "POST" for method, _ in server.calls)
+    with claim_job(tmp_path / "data", busy["id"]):
+        payload = invoke(runner, ["jobs", "sync", "--all"], 8)
+    assert payload["ok"] is False
+    error = payload["error"]
+    # Обычная занятость — не database corruption: отдельный code и своё сообщение.
+    assert error["code"] == "JOB_OWNED"
+    assert error["retryable"] is True
+    assert error["message"] == "Job уже исполняется другим локальным процессом"
+    attempts = error["details"]["attempts"]
+    assert [entry["job_id"] for entry in attempts] == [busy["id"], ready["id"]]
+    assert attempts[0]["error"]["code"] == "JOB_OWNED"
+    assert attempts[1]["error"] is None
+    busy_view, ready_view = payload["data"]
+    # Занятый Job получает текущий JOB_OWNED без изменения записи и без FAILED.
+    assert busy_view["id"] == busy["id"]
+    assert busy_view["status"] == "submitted" and busy_view["error"] is None
+    assert ready_view["id"] == ready["id"] and ready_view["status"] == "completed"
+    assert sum(method == "POST" for method, _ in server.calls) == posts
+    with DatabaseManager(tmp_path / "data" / "database.sqlite3") as manager:
+        assert PeeweeJobRepository(manager).get(busy["id"]) == busy_submitted
+
+
+def test_sync_all_isolation_preserves_current_errors(tmp_path, offline_cli, monkeypatch):
+    """C5: исходы изолированы; текущая ошибка попытки не подменяется прежним Job.error."""
+    from aimedia.domain.artifacts import ArtifactRole
+
+    runner, server, _ = offline_cli
+    generate = ["image", "generate", "--model", MODEL, "--allow-experimental", "--prompt", "robot"]
+    timed = [*generate, "--poll-interval", "0.01", "--wait-timeout", "0.025"]
+    server.mode = "running"
+    ok = invoke(runner, timed, 6)["data"]["job"]
+    original_save = bootstrap.PillowArtifactStorage.save
+    fail = True
+
+    def failing_final_save(*args, **kwargs):
+        if fail and kwargs.get("role") is ArtifactRole.FINAL:
+            raise OSError(CANARY)
+        return original_save(*args, **kwargs)
+
+    monkeypatch.setattr(bootstrap.PillowArtifactStorage, "save", failing_final_save)
+    server.mode = "complete"
+    bad = invoke(runner, [*generate, "--keep-original"], 7)["data"]["job"]
+    fail = False
+    bad_error = bad["error"]
+    (tmp_path / "data" / bad["result"]["artifacts"][0]["local_path"]).unlink()
+    server.mode = "running"
+    guard = invoke(runner, timed, 6)["data"]["job"]
+    with DatabaseManager(tmp_path / "data" / "database.sqlite3") as manager:
+        repository = PeeweeJobRepository(manager)
+        repository.save(
+            Job.model_validate(
+                {**repository.get(guard["id"]).model_dump(), "remote_model_id": None}
+            )
+        )
+    server.mode = "complete"
+    posts = sum(method == "POST" for method, _ in server.calls)
+    payload = invoke(runner, ["jobs", "sync", "--all"], 3)
+    assert payload["ok"] is False
+    error = payload["error"]
+    # Первый failure в стабильном порядке выбора (id desc) + исходы каждой попытки.
+    assert error["code"] == "INVALID_PARAMETER_VALUE"
+    attempts = error["details"]["attempts"]
+    assert [entry["job_id"] for entry in attempts] == [guard["id"], bad["id"], ok["id"]]
+    assert attempts[0]["error"]["code"] == "INVALID_PARAMETER_VALUE"
+    assert attempts[1]["error"]["code"] == "ARTIFACT_INTEGRITY_FAILED"
+    assert attempts[1]["error"]["details"] == {"reason": "missing"}
+    assert attempts[2]["error"] is None
+    guard_view, bad_view, ok_view = payload["data"]
+    assert guard_view["error"] == guard["error"]
+    assert bad_view["error"] == bad_error
+    assert ok_view["status"] == "completed"
+    assert ok_view["recovery"]["previous_error"] == ok["error"]
+    assert sum(method == "POST" for method, _ in server.calls) == posts
 
 
 @pytest.mark.parametrize(

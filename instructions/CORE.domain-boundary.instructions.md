@@ -30,6 +30,11 @@ description: "Читай при изменении src/aimedia/domain, provider/
 имя удалённого задания — `remote_job_id`; тип операции (`RemoteOperation.MEDIA`) и
 `remote_job_id` хранятся вместе, endpoint по строке ID не угадывается (D10).
 
+Занятость Job другим локальным execution owner — типизированная доменная
+`JobOwnedError` (`JOB_OWNED`, `retryable=True`), а не ошибка БД: application
+обходится без импорта `aimedia.storage`, а существующее имя
+`storage.ownership.JobOwnedError` сохраняется re-export-ом этого типа.
+
 ## Инварианты состояний Job
 
 `JobStatus` — `created`/`submitted`/`running`/`completed`/`failed`/`cancelled`;

@@ -13,11 +13,10 @@ import typer
 from aimedia.application.execution import (
     PreparedImage,
     SyncResult,
-    can_sync,
     execute_batch,
     execute_image,
-    prepare_retry,
-    sync_image,
+    retry_image,
+    sync_images,
 )
 from aimedia.application.inputs.prepare import snapshot_reference_images
 from aimedia.application.prompts.compile import PromptCompiler, PromptSourceRequest
@@ -36,7 +35,7 @@ from aimedia.cli.runtime import (
 )
 from aimedia.domain.errors import InvalidParameterValueError, InvalidRecoveryReceiptError
 from aimedia.domain.inputs import PromptSourceKind
-from aimedia.domain.job import Job, JobRelation
+from aimedia.domain.job import Job
 from aimedia.domain.refs import ModelRef, ProviderRef
 from aimedia.domain.requests import FinalFormat, ImageGenerationRequest
 from aimedia.domain.state import JobStatus
@@ -228,9 +227,7 @@ def image_generate(
     )
 
     async def run() -> Job:
-        async with local(ctx).network(
-            allow_experimental=allow_experimental, base_name=name
-        ) as services:
+        async with local(ctx).network(allow_experimental=allow_experimental) as services:
             return await execute_image(
                 prepared,
                 services,
@@ -295,9 +292,7 @@ def image_batch(
     ]
 
     async def run() -> tuple[Job, ...]:
-        async with local(ctx).network(
-            allow_experimental=allow_experimental, base_name=name
-        ) as services:
+        async with local(ctx).network(allow_experimental=allow_experimental) as services:
             return await execute_batch(
                 prepared,
                 services,
@@ -393,17 +388,12 @@ def jobs_retry(
     job_id: Annotated[int, typer.Argument(min=1)],
     allow_experimental: Annotated[bool, typer.Option("--allow-experimental")] = False,
 ) -> None:
-    original = local(ctx).history().get(job_id)
-    if original is None:
-        raise InvalidParameterValueError("Job не найден")
+    """Новая платная попытка с сохранением intent. help jobs.retry"""
 
     async def run() -> Job:
+        # --allow-experimental — разрешение текущего запуска, не часть saved intent.
         async with local(ctx).network(allow_experimental=allow_experimental) as services:
-            return await execute_image(
-                prepare_retry(original, services),
-                services,
-                relation=JobRelation(parent_job_id=job_id),
-            )
+            return await retry_image(job_id, services)
 
     job = run_interruptible(run())
     if isinstance(job, InterruptedExecution):
@@ -418,48 +408,43 @@ def jobs_sync(
     all_jobs: Annotated[bool, typer.Option("--all")] = False,
     concurrency: Annotated[int, typer.Option(min=1, max=32)] = 3,
 ) -> None:
+    """GET-only наблюдение одного или всех Jobs. help jobs.sync"""
     app = local(ctx)
     if job_id is not None and all_jobs:
         raise typer.BadParameter("Выберите ID или --all")
-    jobs = (
-        [app.history().get(job_id)]
-        if job_id is not None
-        else list(
-            app.history().list_recent(
-                limit=2**31 - 1, statuses=[JobStatus.SUBMITTED, JobStatus.RUNNING, JobStatus.FAILED]
-            )
-        )
-    )
-    if job_id is not None and jobs[0] is None:
-        raise InvalidParameterValueError("Job не найден")
-    selected = [job for job in jobs if job is not None and (job_id is not None or can_sync(job))]
 
-    async def run() -> list[SyncResult]:
-        if all(job.status is JobStatus.COMPLETED for job in selected):
-            return [SyncResult(job) for job in selected]
+    async def run() -> tuple[SyncResult, ...]:
         async with app.network(allow_experimental=True) as services:
-            semaphore = asyncio.Semaphore(concurrency)
-
-            async def sync(job: Job) -> SyncResult:
-                assert job.id is not None
-                if job.status is JobStatus.COMPLETED:
-                    return SyncResult(job)
-                if job.remote_ref is None:
-                    raise InvalidParameterValueError("Нет известного remote execution для sync")
-                gateway = services.sync_gateway(job)
-                async with semaphore:
-                    return await sync_image(job.id, services, gateway)
-
-            return list(await asyncio.gather(*(sync(job) for job in selected)))
+            # Одна application operation для `ID`, `--all` и no-ID shortcut;
+            # дальше остаётся только проекция ordered per-job исходов.
+            return await sync_images(
+                services,
+                job_ids=[job_id] if job_id is not None else None,
+                concurrency=concurrency,
+            )
 
     synced = asyncio.run(run())
     failure = next((attempt.error for attempt in synced if attempt.error is not None), None)
     ctx.obj["emitted"] = True
+    error = public_error_view(failure) if failure is not None else None
+    if error is not None:
+        details = error.get("details")
+        # Безопасные {job_id, error} каждой попытки, включая error:null у успешной.
+        error["details"] = {
+            **(details if isinstance(details, dict) else {}),
+            "attempts": [
+                {
+                    "job_id": attempt.job.id,
+                    "error": public_error_view(attempt.error) if attempt.error else None,
+                }
+                for attempt in synced
+            ],
+        }
     emit(
         [public_job_view(attempt.job) for attempt in synced],
         as_json=ctx.obj["as_json"],
         ok=failure is None,
-        error=public_error_view(failure) if failure else None,
+        error=error,
     )
     if failure:
         raise typer.Exit(job_exit(failure.code))

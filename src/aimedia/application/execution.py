@@ -23,7 +23,13 @@ from aimedia.application.single_image import (
     safe_get,
 )
 from aimedia.domain.artifacts import RemoteArtifact
-from aimedia.domain.errors import InvalidParameterValueError, JobError, ProviderError
+from aimedia.domain.errors import (
+    DomainError,
+    InvalidParameterValueError,
+    JobError,
+    JobOwnedError,
+    ProviderError,
+)
 from aimedia.domain.inputs import InputRef, PromptSource
 from aimedia.domain.job import Job, JobRelation, JobResult
 from aimedia.domain.ports import (
@@ -77,7 +83,7 @@ class ImageServices:
     repository: JobRepository
     inputs: ManagedInputStorage
     artifacts: ArtifactStorage
-    prepare: Callable[[ImageGenerationRequest], ImageExecutionSetup]
+    prepare: Callable[[ImageGenerationRequest, str | None], ImageExecutionSetup]
     sync_gateway: Callable[[Job], PollingProviderGateway]
     download: Callable[[RemoteArtifact], Awaitable[bytes]]
     claim: Callable[[int], AbstractContextManager[None]]
@@ -238,6 +244,81 @@ def prepare_retry(job: Job, services: ImageServices) -> PreparedImage:
 
 
 @dataclass(frozen=True)
+class ImageOutputOptions:
+    """Сохранённый локальный output intent Job (C4): directory/base_name/keep_original.
+
+    Это локальные execution options, не provider data. Отсутствие legacy-полей
+    означает явные defaults `None/None/False`.
+    """
+
+    directory: Path | None = None
+    base_name: str | None = None
+    keep_original: bool = False
+
+
+def read_output_options(job: Job) -> ImageOutputOptions:
+    """Прочитать сохранённый output intent строго, без тихого coercion (C4).
+
+    Отсутствующее legacy-metadata даёт defaults `None/None/False`; присутствующее,
+    но невалидное значение — безопасный отказ до создания новой платной попытки:
+    строка `"false"` не становится `True`, относительный каталог не разрешается
+    относительно нового cwd, нестроковое имя отвергается.
+    """
+    output = job.result.metadata.get("output") if job.result is not None else None
+    if output is None:
+        return ImageOutputOptions()
+    if not isinstance(output, dict):
+        raise InvalidParameterValueError("Сохранённые output options повреждены")
+    directory = output.get("directory")
+    base_name = output.get("base_name")
+    keep_original = output.get("keep_original", False)
+    if directory is not None and (
+        not isinstance(directory, str) or not directory or not Path(directory).is_absolute()
+    ):
+        raise InvalidParameterValueError("Сохранённый output каталог не абсолютен или повреждён")
+    if base_name is not None and (not isinstance(base_name, str) or not base_name):
+        raise InvalidParameterValueError("Сохранённое output имя повреждено")
+    if type(keep_original) is not bool:
+        raise InvalidParameterValueError("Сохранённый keep-original повреждён")
+    return ImageOutputOptions(
+        directory=Path(directory) if directory is not None else None,
+        base_name=base_name,
+        keep_original=keep_original,
+    )
+
+
+async def retry_image(
+    job_id: int,
+    services: ImageServices,
+    *,
+    poll_interval: float = 1.0,
+    wait_timeout: float = 300.0,
+) -> Job:
+    """Явная новая платная попытка с сохранением execution intent (C4).
+
+    Новый Job наследует provider request, проверенные managed inputs и локальные
+    output options; remote ref, cost, usage, готовые artifacts, status и error не
+    копируются. Нет parameter overrides и автоматического retry: это не recovery.
+    Повреждённый output intent отвергается до создания новой платной попытки.
+    """
+    original = services.repository.get(job_id)
+    if original is None:
+        raise InvalidParameterValueError("Job не найден")
+    options = read_output_options(original)
+    prepared = prepare_retry(original, services)
+    return await execute_image(
+        prepared,
+        services,
+        output_dir=options.directory,
+        base_name=options.base_name,
+        keep_original=options.keep_original,
+        relation=JobRelation(parent_job_id=job_id),
+        poll_interval=poll_interval,
+        wait_timeout=wait_timeout,
+    )
+
+
+@dataclass(frozen=True)
 class SyncResult:
     """Outcome of this observation, not the persisted Job's previous failure."""
 
@@ -245,12 +326,101 @@ class SyncResult:
     error: JobError | None = None
 
 
-async def sync_image(
-    job_id: int,
+def _current_snapshot(services: ImageServices, job: Job) -> Job:
+    """Актуальный snapshot Job для per-job outcome без выдуманных строк (C5)."""
+    if job.id is None:
+        return job
+    persisted = services.repository.get(job.id)
+    return persisted if persisted is not None else job
+
+
+async def _sync_attempt(job: Job, services: ImageServices) -> SyncResult:
+    """Одна попытка sync-one: ожидаемый отказ попытки не отменяет соседей (C5).
+
+    Обычная занятость (`JOB_OWNED`, retryable), validation/guard-отказ одного Job
+    и ожидаемый отказ provider/gateway одного Job остаются per-job outcome с
+    актуальным snapshot без изменения записи. Общая авария storage,
+    `ImageHistoryError` и programming error пробрасываются: скрытого catch-all нет.
+    """
+    assert job.id is not None
+    try:
+        return await sync_image(job.id, services)
+    except JobOwnedError as exc:
+        # Занятость execution owner: Job не становится FAILED.
+        return SyncResult(_current_snapshot(services, job), exc.to_job_error())
+    except ProviderError as exc:
+        # Ожидаемый отказ provider/gateway одного Job (например без ключа) —
+        # per-job outcome, а не общая авария с отменой соседних GET-tasks.
+        return SyncResult(_current_snapshot(services, job), exc.error)
+    except DomainError as exc:
+        return SyncResult(_current_snapshot(services, job), exc.to_job_error())
+
+
+def _select_sync_jobs(services: ImageServices, job_ids: Sequence[int] | None) -> list[Job]:
+    """Выбор и порядок Jobs: повторы удаляются, весь selection проверяется сразу (C5)."""
+    if job_ids is None:
+        candidates = services.repository.list_recent(
+            limit=2**31 - 1, statuses=[JobStatus.SUBMITTED, JobStatus.RUNNING, JobStatus.FAILED]
+        )
+        return [job for job in candidates if can_sync(job)]
+    ordered: list[int] = []
+    for job_id in job_ids:
+        if job_id not in ordered:
+            ordered.append(job_id)
+    selected: list[Job] = []
+    for job_id in ordered:
+        job = services.repository.get(job_id)
+        if job is None:
+            # Общий отказ до gateway/GET остальных; фиктивных Job/SyncResult нет.
+            raise InvalidParameterValueError("Job не найден")
+        selected.append(job)
+    return selected
+
+
+async def sync_images(
     services: ImageServices,
-    gateway: PollingProviderGateway,
-) -> SyncResult:
-    """No submit method is called anywhere in the sync path."""
+    *,
+    job_ids: Sequence[int] | None = None,
+    concurrency: int = 3,
+) -> tuple[SyncResult, ...]:
+    """Best-effort GET-only наблюдение многих Jobs одним application owner (C5).
+
+    `job_ids=None` — прежний выбор eligible SUBMITTED/RUNNING/recoverable FAILED;
+    явные IDs проходят общий preflight selection. Обычная занятость одного Job не
+    прерывает наблюдение независимых Jobs. Пустой выбор и COMPLETED не требуют
+    gateway/key/HTTP. Общая авария storage, `ImageHistoryError` и programming
+    error — fail-fast: отменяются/дожидаются только собственные локальные tasks,
+    сохранённые факты SQLite не теряются, remote cancel и submit не вызываются.
+    """
+    if type(concurrency) is not int or not 1 <= concurrency <= 32:
+        raise InvalidParameterValueError("Concurrency должна быть от 1 до 32")
+    jobs = _select_sync_jobs(services, job_ids)
+    outcomes: list[SyncResult | None] = [None] * len(jobs)
+    semaphore = asyncio.Semaphore(concurrency)
+
+    async def run(index: int, job: Job) -> None:
+        # Semaphore удерживается вокруг всего sync-one flow.
+        async with semaphore:
+            outcomes[index] = await _sync_attempt(job, services)
+
+    tasks = [asyncio.create_task(run(index, job)) for index, job in enumerate(jobs)]
+    try:
+        await asyncio.gather(*tasks)
+    finally:
+        # Общая авария: дождаться/отменить только свои tasks; remote cancel нет.
+        for task in tasks:
+            if not task.done():
+                task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+    return tuple(outcome for outcome in outcomes if outcome is not None)
+
+
+async def sync_image(job_id: int, services: ImageServices) -> SyncResult:
+    """No submit method is called anywhere in the sync path.
+
+    Единственная same-job финализация: guards выполняются до gateway, временный
+    provider строится по сохранённым IDs после claim и reread, не по текущему alias.
+    """
     with services.claim(job_id):
         job = services.repository.get(job_id)
         if job is None:
@@ -261,21 +431,21 @@ async def sync_image(
             raise InvalidParameterValueError("Нет известного remote execution для sync")
         if not can_sync(job):
             raise InvalidParameterValueError("Этот failure не восстанавливается в том же Job")
+        gateway = services.sync_gateway(job)
         try:
             state = await safe_get(lambda: gateway.get_status(job.remote_ref))  # type: ignore[arg-type]
             if state is ProviderJobState.COMPLETED:
                 result = await safe_get(lambda: gateway.fetch_result(job.remote_ref))  # type: ignore[arg-type]
-                output = job.result.metadata.get("output", {}) if job.result else {}
-                options = output if isinstance(output, dict) else {}
+                options = read_output_options(job)
                 finished = await finish_image_result(
                     job,
                     result,
                     repository=services.repository,
                     artifact_storage=services.artifacts,
                     download=services.download,
-                    output_dir=Path(options["directory"]) if options.get("directory") else None,
-                    base_name=options.get("base_name"),
-                    keep_original=bool(options.get("keep_original")),
+                    output_dir=options.directory,
+                    base_name=options.base_name,
+                    keep_original=options.keep_original,
                     recovery=job.status is JobStatus.FAILED,
                     raise_on_failure=True,
                 )

@@ -13,12 +13,9 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
+# Re-export: тип живёт в домене, имя `storage.ownership.JobOwnedError` сохранено.
+from aimedia.domain.errors import JobOwnedError
 from aimedia.storage.errors import StorageError
-
-
-class JobOwnedError(StorageError):
-    def __init__(self) -> None:
-        super().__init__("Job уже исполняется другим локальным процессом")
 
 
 @contextmanager

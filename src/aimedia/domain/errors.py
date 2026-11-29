@@ -29,6 +29,7 @@ class DomainErrorCode(StrEnum):
     INVALID_JOB_STATE = "INVALID_JOB_STATE"
     INVALID_RECOVERY_RECEIPT = "INVALID_RECOVERY_RECEIPT"
     RECOVERY_CONFLICT = "RECOVERY_CONFLICT"
+    JOB_OWNED = "JOB_OWNED"
 
 
 class JobError(DomainModel):
@@ -167,6 +168,24 @@ class RecoveryConflictError(DomainError):
     """
 
     code = DomainErrorCode.RECOVERY_CONFLICT
+
+
+class JobOwnedError(DomainError):
+    """Job занят другим локальным execution owner, а не повреждена БД (C5).
+
+    Тип живёт в домене, чтобы application обходился без `aimedia.storage`;
+    существующее имя `storage.ownership.JobOwnedError` сохраняется re-export-ом
+    этого типа. Обычная lock contention штатна и повторяема: ошибка попытки
+    `retryable=True`, занятый Job не становится FAILED и не отменяет соседей.
+    """
+
+    code = DomainErrorCode.JOB_OWNED
+
+    def __init__(self, message: str = "Job уже исполняется другим локальным процессом") -> None:
+        super().__init__(message)
+
+    def to_job_error(self, *, retryable: bool | None = True) -> JobError:
+        return super().to_job_error(retryable=retryable)
 
 
 class ArtifactVerificationReason(StrEnum):

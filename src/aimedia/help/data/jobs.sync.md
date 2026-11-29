@@ -13,8 +13,9 @@ aimedia jobs sync --all --concurrency 3 --json
 ```
 
 Sync делает только GET по сохранённым remote ID/operation, **никогда POST**.
-Без ID синхронизируются Jobs с известным remote ref. Timeout, interrupt и локальный
-отказ финализации допускают recovery того же remote execution. При running observation
+Без ID и с `--all` синхронизируются Jobs с известным remote ref; отдельный ID — та же
+операция над одним Job. Timeout, interrupt и локальный отказ финализации допускают
+recovery того же remote execution. При running observation
 FAILED не становится RUNNING и прежняя ошибка сохраняется. После полной финализации
 FAILED → COMPLETED сохраняет `recovery.previous_error`.
 
@@ -22,6 +23,17 @@ FAILED → COMPLETED сохраняет `recovery.previous_error`.
 Успешное наблюдение running для старого FAILED — `ok:true`/0. Новый provider отказ,
 remote failed или local finalization failure — `ok:false` и соответственно 4, 5, 7;
 сохранённый прежний error не подменяет ошибку текущей попытки в envelope.
+
+**Sync-many — best-effort:** занятость одного Job другим локальным процессом не
+прерывает наблюдение независимых Jobs. Занятый Job получает текущий `JOB_OWNED`
+(`retryable:true`, exit 8) с **актуальным** snapshot и без изменения записи — это
+занятость execution owner, **не повреждение базы** (неподтверждённая история и
+отказ storage дают `DATABASE_ERROR`). Каждый Job получает свой исход в
+`error.details.attempts` (`{job_id, error}`, `error:null` у успешной), а `data` остаётся
+списком snapshots. Явные ID проверяются целиком до сети: повторы удаляются с
+сохранением порядка, отсутствующий ID — общий `INVALID_PARAMETER_VALUE`/exit 3 без
+HTTP и без выдуманных строк. Ожидаемый отказ одной попытки не отменяет соседей;
+настоящая общая авария базы прерывает операцию целиком, сохраняя записанные факты.
 
 Повторный sync COMPLETED — local no-op: без нового artifact или повторного расхода.
 Persisted partial artifacts переиспользуются только после проверки: файл обязан

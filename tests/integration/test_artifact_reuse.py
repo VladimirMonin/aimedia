@@ -95,7 +95,9 @@ class ReuseRig:
     def close(self) -> None:
         self.manager.close()
 
-    def prepare(self, request: ImageGenerationRequest) -> ImageExecutionSetup:
+    def prepare(
+        self, request: ImageGenerationRequest, base_name: str | None = None
+    ) -> ImageExecutionSetup:
         return ImageExecutionSetup(
             binding=ProviderModelBinding(
                 provider_id=request.provider.id, remote_model_id="reuse/remote"
@@ -133,7 +135,7 @@ class ReuseRig:
         )
         job_id = self.repo.list_recent()[0].id
         assert job_id is not None
-        return asyncio.run(sync_image(job_id, services, self.provider))
+        return asyncio.run(sync_image(job_id, services))
 
 
 @pytest.fixture

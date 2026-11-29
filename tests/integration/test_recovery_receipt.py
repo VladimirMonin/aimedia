@@ -139,7 +139,7 @@ def make_services(root: Path, repo: Repository, provider: LookupProvider) -> Ima
         repository=repo,
         inputs=LocalManagedInputStorage(data_root=root),
         artifacts=PillowArtifactStorage(data_root=root),
-        prepare=lambda request: pytest.fail("reconcile never prepares a submit"),
+        prepare=lambda request, base_name: pytest.fail("reconcile never prepares a submit"),
         sync_gateway=lambda job: provider,
         download=lambda artifact: pytest.fail("reconcile never downloads"),
         claim=lambda job_id: claim_job(root, job_id),

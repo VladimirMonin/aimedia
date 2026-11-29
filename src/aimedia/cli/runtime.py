@@ -166,6 +166,10 @@ def job_exit(code: str) -> int:
         return 130
     if code.startswith("PROVIDER_") or code in {"SUBMIT_UNCERTAIN", "UNKNOWN_PROVIDER"}:
         return 4
+    if code == "JOB_OWNED":
+        # Занятость execution owner (C5): exit storage, но отдельный code и своё
+        # сообщение — это не повреждение истории.
+        return 8
     if code in {
         "IMAGE_FINALIZATION_FAILED",
         "INPUT_ARCHIVE_FAILED",

@@ -16,8 +16,10 @@ Use case нового Job подключён к публичному CLI; batch/
   Первая запись — CREATED через `JobRepository`, с подтверждением полного Job и ID.
   Ошибка initial save останавливает поток; неизвестный ID не ищется по prompt.
 - `prepare_provider` вызывается после CREATED внутри обязательной validation
-  archive hook: наружная композиция разрешает модель/binding, проверяет параметры
-  и создаёт gateway. Application не импортирует registry/providers/storage/artifacts.
+  archive hook и получает base_name intent операции (C4): наружная композиция
+  разрешает модель/binding, проверяет параметры (включая имя результата переданного
+  intent, а не closure composition) и создаёт gateway. Application не импортирует
+  registry/providers/storage/artifacts.
   `ImageExecutionSetup` содержит только доменный binding и provider port.
   После подтверждённого CREATED validation hook вызывает `ArtifactStorage.preflight`
   до archive/submit: явный `--out` уже существует и доступен для записи, managed
