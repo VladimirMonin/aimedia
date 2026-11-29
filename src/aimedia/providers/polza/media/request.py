@@ -120,10 +120,16 @@ _STABLE_FIELDS = (
 # quality auto/low/medium/high/xhigh/max, background auto/transparent/opaque,
 # output_format png/jpeg/webp/gif и 15 aspect ratios, включая значения вне
 # archived-снапшота схемы (gif подтверждён живой пробой G2/G3 29.11.2026).
+# `resolution` (Ж2) тоже берёт enum модели поверх archived-снапшота
+# (0.5K/1K/2K/4K): каталоговые тиры 768/1.5K уходят в wire дословно (768 принят
+# сервером — LIVE_VERIFIED N4, aimedia-api-spike-r0/evidence/case-N4.json);
+# значения вне каталога модели отклоняются validation до POST.
 # Значение проверяется против enum модели; `quality` без enum модели — строка
 # Media DTO без выдуманного глобального набора (M1), `background`/`output_format`
 # без enum модели сверяются с archived-снапшотом схемы.
-_MODEL_DECLARED_ENUM_FIELDS = frozenset({"aspect_ratio", "quality", "background", "output_format"})
+_MODEL_DECLARED_ENUM_FIELDS = frozenset(
+    {"aspect_ratio", "resolution", "quality", "background", "output_format"}
+)
 # Только неустойчивые скалярные поля ImageInputDto (`docs/Post Media.txt`).
 # URL, вложенные файлы и устойчивые поля разрешаются только через отдельный mapping.
 _OPTION_TYPES: dict[str, type] = {

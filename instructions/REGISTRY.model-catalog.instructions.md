@@ -109,11 +109,13 @@ Registry v0.1 различает только:
   `--allow-experimental`. С 2026-11-29 (волна W3, решение владельца по evidence
   живых прогонов 2.5/2.6) существующие семь записей — **active**: флаг нужен только
   моделям со статусом experimental, гейт в `bootstrap.prepare_provider`
-  сохраняется для будущих experimental-моделей. Волна Ж (refresh-new5, public GET
-  каталога 2026-11-29) добавила пять записей schema v2 (`seedream-5-5`,
-  `qwen-image-3`, `qwen-image-3-pro`, `flux-3-image`, `flux-3-image-klein`) со
-  статусом **experimental** (documented, live не проверялись) — в каталоге 12
-  записей. Живых генераций Qwen/Gemini нет.
+  сохраняется для будущих experimental-моделей. Волна Ж/Ж2 (refresh-new5 + живые
+  пробы З, 2026-11-29) добавила пять записей schema v2 (`seedream-5-5`,
+  `qwen-image-3`, `qwen-image-3-pro`, `flux-3-image`, `flux-3-image-klein`) — все
+  12 записей **active**; пять новых подтверждены LIVE_VERIFIED N1–N5
+  (text-to-image без референсов: cost 2.7/3.55104/4.73472/4.853088/1.2 RUB; refs
+  и другие тиры остаются documented/NOT_LIVE). Живых генераций прежних
+  `qwen/image-2.1` и Gemini нет.
   Gemini refs консервативно ≤8 (Guide), несмотря на catalog 14. Missing unit
   parameter не выдумывается, >1 output отклоняется adapter до POST. Синтетические
   IDs остаются только в tests.
@@ -169,7 +171,10 @@ Registry v0.1 различает только:
   `output_format` enum `[png, jpeg, webp, gif]` и `animation: boolean default
   false` (каталог 2.6, public GET 2026-11-29) — оба опциональны без неявного
   default; `animation` проверяется `_validate_boolean_parameter`, `output_format`
-  сверяется с enum модели (model-declared enum поверх archived-снапшота схемы).
+  сверяется с enum модели (model-declared enum поверх archived-снапшота схемы;
+  с Ж2 то же правило покрывает `resolution` — каталоговые тиры 768/1.5K уходят в
+  wire дословно, 768 принят сервером LIVE_VERIFIED N4; вне каталога модели —
+  отказ до POST).
   Гиф-ветка отправляет ровно wire-поля проб G2/G3 (`output_format=gif`,
   `animation=true`) плюс production `max_images=1`; гифка+images — локальный
   отказ до POST (`_validate_animated_gif_inputs`, только маршрут Polza Media v1).

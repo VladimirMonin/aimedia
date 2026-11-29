@@ -48,6 +48,7 @@ from aimedia.registry import (
     ProviderBinding,
     validate_model_request,
 )
+from aimedia.registry.builtin import load_builtin_registry
 from aimedia.registry.models import ModelRecord
 
 PROMPT_TEXT = "synthetic prompt"
@@ -868,3 +869,61 @@ def test_fixtures_are_synthetic_not_production_model_ids() -> None:
     assert effective.remote_model_id == SYNTHETIC_REMOTE_ID
     for documented_example in ("seedream-3", "gpt-image-1", "google/gemini-2.5-flash-image"):
         assert effective.remote_model_id != documented_example
+
+
+def _builtin_request(model: str, **options: object) -> ImageGenerationRequest:
+    fields: dict[str, object] = {
+        "provider": ProviderRef(id="polza"),
+        "model": ModelRef(id=model),
+        "prompt": CompiledPrompt(text=PROMPT_TEXT, source_count=1),
+        **options,
+    }
+    return ImageGenerationRequest(**fields)  # type: ignore[arg-type]
+
+
+def test_model_declared_resolution_values_reach_wire_including_new_tiers() -> None:
+    """Model-declared enum поверх archived-снапшота: каталоговые 768/1.5K уходят в wire.
+
+    Факт N4 (LIVE_VERIFIED 2026-11-29, case-N4.json): сервер принял явный
+    `image_resolution=768` у flux-3-image; seedream-5-5 заявляет 1.5K. Локальный
+    флаг CLI — `--resolution`, wire-поле — `image_resolution` (rename прежний).
+    """
+    catalog = ModelResolver(load_builtin_registry())
+    for model, value in (("flux-3-image", "768"), ("seedream-5-5", "1.5K")):
+        effective = catalog.resolve(model, "polza")
+        validated = validate_model_request(effective, _builtin_request(model, resolution=value))
+        payload = build_media_request(validated, [], max_body_bytes=HUGE_BODY_BYTES)
+        assert payload["input"]["image_resolution"] == value
+
+
+def test_resolution_values_outside_model_catalog_refuse_before_http() -> None:
+    """Значения, которых нет в каталоге модели, — отказ до POST (как и раньше)."""
+    catalog = ModelResolver(load_builtin_registry())
+    for model, value in (
+        ("flux-3-image", "0.5K"),
+        ("qwen-image-3", "1.5K"),
+        ("seedream-5-5", "4K"),
+    ):
+        effective = catalog.resolve(model, "polza")
+        with pytest.raises(InvalidParameterValueError):
+            validate_model_request(effective, _builtin_request(model, resolution=value))
+
+
+def test_existing_models_resolution_wire_mapping_unchanged() -> None:
+    """Регрессия: значения прежних моделей работают и уходят в wire как раньше."""
+    catalog = ModelResolver(load_builtin_registry())
+    for model, value in (
+        ("qwen-image-2-1", "1K"),
+        ("gemini-3-1-flash-image-preview", "2K"),
+        ("gpt-5-4-image-2-mie", "1K"),
+    ):
+        effective = catalog.resolve(model, "polza")
+        validated = validate_model_request(effective, _builtin_request(model, resolution=value))
+        payload = build_media_request(validated, [], max_body_bytes=HUGE_BODY_BYTES)
+        assert payload["input"]["image_resolution"] == value
+    # Вне каталога конкретной модели — тот же отказ до POST, что и до правки.
+    with pytest.raises(InvalidParameterValueError):
+        validate_model_request(
+            catalog.resolve("qwen-image-2-1", "polza"),
+            _builtin_request("qwen-image-2-1", resolution="4K"),
+        )

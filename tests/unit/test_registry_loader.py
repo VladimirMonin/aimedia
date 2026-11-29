@@ -468,8 +468,8 @@ def test_load_registry_root_missing_directory_is_empty(tmp_path: Path) -> None:
     assert load_registry_root(tmp_path / "absent") == ()
 
 
-# Пять записей refresh-new5 (public GET каталога Polza 2026-11-29): experimental,
-# documented, live не проверялись; прежние семь записей не тронуты.
+# Пять записей refresh-new5 (public GET каталога + живые пробы З, 2026-11-29):
+# active + LIVE_VERIFIED N1–N5; прежние семь записей не тронуты.
 REFRESH_NEW5_MODEL_IDS = frozenset(
     {
         "seedream-5-5",
@@ -487,7 +487,7 @@ def test_builtin_catalog_has_documented_provenance_not_live_verified() -> None:
     Статус `active` семи записей — lifecycle-решение владельца (29.11.2026, волна
     W3); он не заменяет provenance: verification остаётся датированным источником
     без live-подтверждения записи (`verified_at` не заполняется выдуманной датой).
-    Пять записей refresh-new5 проверяются отдельно как `experimental`.
+    Пять записей refresh-new5 проверяются отдельно (active + LIVE_VERIFIED N1–N5).
     """
     records = load_builtin_registry()
     assert len(registry_files(builtin_registry_dir())) == len(records) == 12
@@ -579,36 +579,45 @@ def test_builtin_catalog_has_documented_provenance_not_live_verified() -> None:
         assert "spike-r0" in binding.verification.source
 
 
-def test_builtin_catalog_refresh_new5_records_are_experimental_documented() -> None:
-    """Пять записей refresh-new5 (2026-11-29): experimental, documented, без live.
+def test_builtin_catalog_refresh_new5_records_are_active_live_verified() -> None:
+    """Пять записей refresh-new5: active, LIVE_VERIFIED N1–N5 (2026-11-29).
 
-    Источник — public GET каталога Polza (detail по каждому remote ID);
+    Живые пробы З подтверждают только text-to-image без референсов (cost дословно
+    из cost_rub); refs и другие разрешения/тиры остаются documented/NOT_LIVE.
     `verified_at` не заполняется выдуманной датой, алиасы не выдумываются
     (коротких имён каталог не заявляет).
     """
     expected = {
-        "seedream-5-5": ("Seedream 5.5", "bytedance/seedream-5-5"),
-        "qwen-image-3": ("Qwen Image 3", "qwen/image-3"),
-        "qwen-image-3-pro": ("Qwen Image 3 Pro", "qwen/image-3-pro"),
-        "flux-3-image": ("FLUX 3 Image", "black-forest-labs/flux-3-image"),
-        "flux-3-image-klein": ("FLUX 3 Image Klein", "black-forest-labs/flux-3-image-klein"),
+        "seedream-5-5": ("Seedream 5.5", "bytedance/seedream-5-5", "N1", "2.7"),
+        "qwen-image-3": ("Qwen Image 3", "qwen/image-3", "N2", "3.55104"),
+        "qwen-image-3-pro": ("Qwen Image 3 Pro", "qwen/image-3-pro", "N3", "4.73472"),
+        "flux-3-image": ("FLUX 3 Image", "black-forest-labs/flux-3-image", "N4", "4.853088"),
+        "flux-3-image-klein": (
+            "FLUX 3 Image Klein",
+            "black-forest-labs/flux-3-image-klein",
+            "N5",
+            "1.2",
+        ),
     }
     records = {record.model_id: record for record in load_builtin_registry()}
     assert set(expected) <= set(records)
-    for model_id, (name, remote) in expected.items():
+    for model_id, (name, remote, case, cost) in expected.items():
         record = records[model_id]
         binding = record.providers["polza"]
         assert record.name == name
         assert record.aliases == ()
         assert binding.remote_model_id == remote
-        assert binding.status.value == "experimental"
+        assert binding.status.value == "active"
         assert binding.api_family == "polza-media-v1"
         assert binding.upstream is None
         assert binding.billing_currency == "RUB"
         assert binding.verification is not None and binding.verified_at is None
         assert binding.verification.checked_at == date(2026, 11, 29)
-        assert f"polza.ai/api/v1/models/{remote}" in binding.verification.source
-        assert "NOT_LIVE_VERIFIED" in binding.verification.source
+        source = binding.verification.source
+        assert f"polza.ai/api/v1/models/{remote}" in source
+        assert f"LIVE_VERIFIED {case}" in source
+        assert f"cost_rub {cost}" in source
+        assert "NOT_LIVE" in source
 
 
 def test_pricing_schema_strict_token_and_resolution_groups() -> None:

@@ -4,14 +4,14 @@
 (`parsed-contracts.json`, `detail-*.json`, `probe-evidence.json`; все цели found):
 exact remote IDs, лимиты, enums и Decimal-цены дословно из публичного каталога
 Polza. Записи schema v2, binding `polza` (api_family `polza-media-v1`,
-маршрут Polza Media v1), статус `experimental` — живых проб нет,
-непроверённые модели не активируются.
+маршрут Polza Media v1), статус `active` после живых проб З.
 
 Закрепляемые контракты: resolution/override/validation новых записей, точные
-Decimal-цены каталога (anti-flake для аномальной ставки qwen/image-3) и честные
-пометки трёх «не разобрано». Записи прежних семи моделей, провайдерский код и
-fingerprint не меняются; платных/live запросов нет. GIF/animation ни у одной из
-пяти не заявлены — только документированные ограничения каталога.
+Decimal-цены каталога, биллинг qwen/image-3 по факту пробы N2 (за output_units,
+не за токены), LIVE_VERIFIED N1–N5 (2026-11-29, text-to-image без референсов) и
+честные пометки «не разобрано». Записи прежних семи моделей и их wire не
+меняются. GIF/animation ни у одной из пяти не заявлены; редактирование по images
+и другие разрешения/тиры остаются documented/NOT_LIVE.
 """
 
 from __future__ import annotations
@@ -199,9 +199,22 @@ UNIT_PARAMETER_CONTRACT: dict[str, str | None] = {
     "flux-3-image-klein": "max_images",
 }
 # Verbatim-фикстура разведки (parsed-contracts.json, public GET 2026-11-29;
-# каталог `artifacts/` вне Git — точные значения закреплены здесь дословно, включая
-# подозрительную точность ставки: см. anti-flake-тест ниже).
+# каталог `artifacts/` вне Git — точные значения закреплены здесь дословно).
 QWEN_IMAGE3_PER_MILLION_VERBATIM = {"image_output_per_million": "3551040.00000000"}
+# Живые пробы З (2026-11-29, aimedia-api-spike-r0/evidence/case-N*.json): все
+# completed, text-to-image без референсов, PNG; cost дословно из cost_rub.
+LIVE_CASES = {
+    "seedream-5-5": ("N1", "2.7", "1024x1024"),
+    "qwen-image-3": ("N2", "3.55104", "1024x1024"),
+    "qwen-image-3-pro": ("N3", "4.73472", "1024x1024"),
+    "flux-3-image": ("N4", "4.853088", "1024x576"),
+    "flux-3-image-klein": ("N5", "1.2", "1024x1024"),
+}
+# usage пробы N2 дословно (case-N2.json: final.response_sanitized.usage без alias cost).
+QWEN_IMAGE3_USAGE_VERBATIM = (
+    '{"output_units": 1, "input_tokens": 25, "output_tokens": 4175, '
+    '"total_tokens": 4200, "cost_rub": "3.55104"}'
+)
 
 
 def resolver() -> ModelResolver:
@@ -247,28 +260,28 @@ def test_refresh_new5_resolution_and_provider_override(model: str, remote: str) 
     assert effective.remote_model_id == remote and effective.provider_id == "polza"
     assert effective.api_family is ApiFamily.POLZA_MEDIA_V1
     assert effective.upstream is None
-    assert effective.status is ModelStatus.EXPERIMENTAL
+    assert effective.status is ModelStatus.ACTIVE
     assert effective.billing_currency == "RUB"
     assert effective.verification is not None
     assert effective.verification.checked_at == date(2026, 11, 29)
     with pytest.raises(ModelNotAvailableOnProviderError):
         resolve.resolve(model, "openrouter")
     summaries = {summary.id: summary for summary in build_model_list(catalog)}
-    assert summaries[model].status == "experimental"
+    assert summaries[model].status == "active"
     assert summaries[model].providers == ("polza",)
 
 
 @pytest.mark.parametrize("model,remote", NEW5)
 def test_refresh_new5_views_share_effective_definition(model: str, remote: str) -> None:
-    """models show/help читают ту же effective definition: experimental, documented, не live."""
+    """models show/help читают ту же effective definition: active, documented + LIVE_VERIFIED."""
     effective = resolver().resolve(model, "polza")
     view = build_model_view(effective)
-    assert view.status == "experimental"
+    assert view.status == "active"
     assert view.remote_model_id == remote
     assert view.provenance.status is ProvenanceStatus.DOCUMENTED
     assert view.provenance.checked_at == date(2026, 11, 29)
     help_text = render_model_help(view)
-    assert "Status: experimental" in help_text
+    assert "Status: active" in help_text
     assert "Provenance: documented" in help_text
 
 
@@ -347,18 +360,26 @@ def test_reference_prompt_and_output_limits_match_catalog(model: str, remote: st
         assert (spec.min, spec.max) == seed
 
 
-def test_resolution_values_outside_archived_image_input_dto_refuse_before_http() -> None:
-    """1.5K/768 входят в каталог моделей, но вне archived-enum ImageInputDto.
+@pytest.mark.parametrize("model", LIVE_CASES)
+def test_new5_live_verified_cases_recorded_verbatim(model: str) -> None:
+    """LIVE_VERIFIED N1–N5 (2026-11-29): t2i без референсов, PNG, cost дословно.
 
-    Фактическое ограничение замороженного adapter (волна Ж не меняла провайдерский
-    код): registry-валидация принимает документированные значения, но mapper
-    отклоняет их типизированным отказом до HTTP — без платного POST.
+    Не усиливается: живьём проверена только text-to-image без референсов;
+    редактирование по images и другие разрешения/тиры остаются documented/NOT_LIVE.
     """
-    for model, value in (("seedream-5-5", "1.5K"), ("flux-3-image", "768")):
-        effective = resolver().resolve(model, "polza")
-        validated = validate_model_request(effective, request(model, resolution=value))
-        with pytest.raises(InvalidParameterValueError):
-            build_media_request(validated, [], max_body_bytes=65536)
+    case, cost, size = LIVE_CASES[model]
+    effective = resolver().resolve(model, "polza")
+    source = effective.verification.source if effective.verification else ""
+    for fragment in (
+        f"LIVE_VERIFIED {case}",
+        "2026-11-29",
+        "text-to-image без референсов",
+        "PNG",
+        size,
+        f"cost_rub {cost}",
+        "NOT_LIVE",
+    ):
+        assert fragment in source
 
 
 @pytest.mark.parametrize("model", REFERENCE_MAX)
@@ -461,10 +482,15 @@ def test_seedream_default_tier_and_input_surcharge_are_unmodelled_notes() -> Non
         assert fragment in source
 
 
-def test_qwen_image3_token_rate_matches_recon_fixture_verbatim() -> None:
-    """Anti-flake: ставка qwen/image-3 ровно как в каталоге — аномалию не «исправляем»."""
+def test_qwen_image3_billed_per_output_unit_with_verbatim_usage() -> None:
+    """N2 (LIVE_VERIFIED): списание за output_units = изображения, НЕ за токены.
+
+    Anti-flake: ставка каталога остаётся дословно 3551040.00000000 (числа не
+    изменялись), usage пробы — дословно; output_tokens=4175 в расчёте не
+    участвует, input_tokens=25 не списаны; UI-маркировка «1M токенов» неточна.
+    """
     effective = resolver().resolve("qwen-image-3", "polza")
-    assert effective.billing_unit == "token"
+    assert effective.billing_unit == "image"
     pricing = effective.pricing
     assert pricing is not None and pricing.by_resolution == {}
     per_million = pricing.per_million or {}
@@ -472,9 +498,20 @@ def test_qwen_image3_token_rate_matches_recon_fixture_verbatim() -> None:
     rate = per_million["image_output_per_million"]
     assert str(rate) == QWEN_IMAGE3_PER_MILLION_VERBATIM["image_output_per_million"]
     assert rate == Decimal("3551040.00000000")
-    assert rate != Decimal("3551.04")
+    # Факт списания пробы N2: 3551040.00/1M units x 1 = 3.55104 RUB за изображение.
+    assert rate / 1_000_000 == Decimal("3.55104")
+    assert pricing.unit_parameter == "max_images"
     source = effective.verification.source if effective.verification else ""
-    for fragment in ("usage-контракт неполный", "×1000", "3551.04", "НЕ доказано"):
+    assert QWEN_IMAGE3_USAGE_VERBATIM in source
+    for fragment in (
+        "output_units = изображения",
+        "3551040.00/1M units x 1 = 3.55104",
+        "output_tokens=4175 в расчёте не участвует",
+        "input_tokens=25 не списаны",
+        "«1M токенов»",
+        "неточна",
+        "input.max_images 1 = output_units 1 = 1 изображение",
+    ):
         assert fragment in source
 
 
@@ -505,10 +542,13 @@ def test_help_topic_documents_new5_with_honest_notes() -> None:
         assert remote in topic.markdown
         assert f"{{{{model:{model}}}}}" not in topic.markdown  # directives уже разрешены в блоки
     for fragment in (
-        "документировано из публичного каталога Polza 2026-11-29, live НЕ проверялись",
+        "LIVE_VERIFIED N1–N5",
+        "text-to-image без референсов",
+        "3.55104",
+        "4.853088",
         "НЕ МОДЕЛИРУЕМОЕ",
         "«+1.08 ₽ за каждый input-файл»",
-        "×1000",
+        "«1M токенов»",
         "«не разобрано»",
     ):
         assert fragment in topic.markdown

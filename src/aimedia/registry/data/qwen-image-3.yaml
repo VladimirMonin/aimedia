@@ -7,9 +7,9 @@ providers:
   polza:
     remote_model_id: qwen/image-3
     api_family: polza-media-v1
-    status: experimental
+    status: active
     billing_currency: RUB
-    billing_unit: token
+    billing_unit: image
     capabilities:
       text_to_image: true
       reference_images:
@@ -35,7 +35,7 @@ providers:
       resolution:
         type: enum
         values: [1K, 2K]
-        description: "Каталог называет поле image_resolution (default не заявлен); adapter переименовывает resolution -> image_resolution."
+        description: "Каталог называет поле image_resolution (default не заявлен); adapter переименовывает resolution -> image_resolution. Значения вне каталога модели отклоняются до POST."
       seed:
         type: integer
         description: "Каталог объявляет seed (number) без границ; на wire уходит целое число, выдуманные границы не добавляются."
@@ -45,8 +45,9 @@ providers:
         max: 6
     verification:
       checked_at: 2026-11-29
-      source: "https://polza.ai/api/v1/models/qwen/image-3 (public GET 2026-11-29, exact detail Qwen Image 3) ; https://polza.ai/api/v1/models/catalog?type=image&limit=100&page=1 (public GET 2026-11-29) ; capture artifacts/metadata/refresh-new5-20261129/ (probe-evidence.json: все цели found) ; pricing per_million дословно: только image_output_per_million 3551040.00000000 RUB за миллион токенов; unitParam каталогом не заявлен ; NOTES: usage-контракт неполный (input-ставок нет, объявлена только output-ставка); ставка ровно ×1000 соседней gpt-image-2.6 (3551.04) — подозрение на ошибку данных Polza, НЕ доказано; live не проверялся ; NOT_LIVE_VERIFIED: живых генераций нет, статус experimental — непроверённые модели не активируются"
+      source: 'https://polza.ai/api/v1/models/qwen/image-3 (public GET 2026-11-29, exact detail Qwen Image 3) ; https://polza.ai/api/v1/models/catalog?type=image&limit=100&page=1 (public GET 2026-11-29) ; capture artifacts/metadata/refresh-new5-20261129/ (probe-evidence.json: все цели found) ; pricing per_million дословно: image_output_per_million 3551040.00000000 RUB за 1M output_units (числа каталога не изменялись) ; LIVE_VERIFIED N2 (2026-11-29, aimedia-api-spike-r0/evidence/case-N2.json, run-20261129T173919Z): text-to-image без референсов, input image_resolution=1K + max_images=1 → completed, PNG 1024x1024 (N2-image-1.png), cost_rub 3.55104 ; NOTES (биллинг по факту пробы): списание идёт за output_units = изображения (3551040.00/1M units x 1 = 3.55104 RUB/изображение), НЕ за токены: output_tokens=4175 в расчёте не участвует, input_tokens=25 не списаны; usage дословно (без alias "cost"): {"output_units": 1, "input_tokens": 25, "output_tokens": 4175, "total_tokens": 4200, "cost_rub": "3.55104"}; маркировка «1M токенов» в UI каталога неточна — ставка за 1M output_units (единицы выхода = изображения); billing_unit=image по факту пробы; unit_parameter=max_images по факту N2 (input.max_images 1 = output_units 1 = 1 изображение; масштабирование max_images>1 НЕ проверялось) ; NOT_LIVE: референсы, другие разрешения/тиры — documented, live не пробовались'
     pricing:
       currency: RUB
+      unit_parameter: max_images
       per_million:
         image_output_per_million: "3551040.00000000"

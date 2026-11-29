@@ -7,7 +7,7 @@ providers:
   polza:
     remote_model_id: bytedance/seedream-5-5
     api_family: polza-media-v1
-    status: experimental
+    status: active
     billing_currency: RUB
     billing_unit: image
     capabilities:
@@ -39,7 +39,7 @@ providers:
         type: enum
         values: [1K, 1.5K, 2K]
         default: 2K
-        description: "Каталог называет поле image_resolution (Разрешение изображения, default 2K); adapter переименовывает resolution -> image_resolution. Значение 1.5K заявлено моделью, но выходит за archived-enum ImageInputDto (0.5K/1K/2K/4K) и текущим adapter отклоняется до HTTP — ограничение маршрута, не каталога."
+        description: "Каталог называет поле image_resolution (Разрешение изображения, default 2K); adapter переименовывает resolution -> image_resolution. Значение 1.5K входит в каталог модели и проходит model-declared enum поверх archived-снапшота (1.5K live не пробовался); значения вне каталога модели отклоняются до POST."
       output_format:
         type: enum
         values: [png, jpeg]
@@ -55,7 +55,7 @@ providers:
         description: "Дополнительная проверка содержимого (дословно из каталога). В wire-контракт adapter не входит — documentation-only, значение не отправляется."
     verification:
       checked_at: 2026-11-29
-      source: "https://polza.ai/api/v1/models/bytedance/seedream-5-5 (public GET 2026-11-29, exact detail Seedream 5.5) ; https://polza.ai/api/v1/models/catalog?type=image&limit=100&page=1 (public GET 2026-11-29) ; capture artifacts/metadata/refresh-new5-20261129/ (probe-evidence.json: все цели found) ; pricing by_resolution дословно: 1K=2.70000000, 1.5K=2.70000000, 2K=4.72500000 RUB за картинку; unitParam каталогом не заявлен — «не разобрано» ; NOTES (НЕ МОДЕЛИРУЕМОЕ ограничение плоского формата): DEFAULT-тир 15.52500000 и надбавка «+1.08 ₽ за каждый input-файл» (диапазоны 3.78..13.50/5.805..15.525) в плоский by_resolution-формат НЕ ложатся и в pricing не вынесены ; NOT_LIVE_VERIFIED: живых генераций нет, статус experimental — непроверённые модели не активируются"
+      source: "https://polza.ai/api/v1/models/bytedance/seedream-5-5 (public GET 2026-11-29, exact detail Seedream 5.5) ; https://polza.ai/api/v1/models/catalog?type=image&limit=100&page=1 (public GET 2026-11-29) ; capture artifacts/metadata/refresh-new5-20261129/ (probe-evidence.json: все цели found) ; pricing by_resolution дословно: 1K=2.70000000, 1.5K=2.70000000, 2K=4.72500000 RUB за картинку; unitParam каталогом не заявлен — «не разобрано» ; NOTES (НЕ МОДЕЛИРУЕМОЕ ограничение плоского формата): DEFAULT-тир 15.52500000 и надбавка «+1.08 ₽ за каждый input-файл» (диапазоны 3.78..13.50/5.805..15.525) в плоский by_resolution-формат НЕ ложатся и в pricing не вынесены ; LIVE_VERIFIED N1 (2026-11-29, aimedia-api-spike-r0/evidence/case-N1.json, run-20261129T173632Z): text-to-image без референсов, input output_format=png + image_resolution=1K + aspect_ratio=1:1 + max_images=1 → completed, PNG 1024x1024 (N1-image-1.png), cost_rub 2.7 — ровно тир 1K (2.70000000) ; NOT_LIVE: редактирование по images (референсы), другие разрешения/тиры/форматы, background и nsfw_checker — documented, live не пробовались"
     pricing:
       currency: RUB
       by_resolution:

@@ -100,8 +100,12 @@ Mapper добавляет top-level `provider={only:["openai"],allow_fallbacks:f
 (auto/transparent/opaque) и 15 `aspect_ratio` — декларации каталога, live не
 пробовались; оба controls опциональны, None — поле не отправляется, server
 default не перезаписывается. Допустимые значения quality/background/aspect_ratio
-проверяются по enum `ParameterSpec` модели, не по archived-глобальному enum
-ImageInputDto; у MIE-моделей эти controls не заявлены и отклоняются до HTTP.
+и `resolution` (Ж2: каталоговые тиры 768/1.5K уходят в `image_resolution`
+дословно — rename прежний; 768 принят сервером, LIVE_VERIFIED N4) проверяются по
+enum `ParameterSpec` модели, не по archived-глобальному enum ImageInputDto;
+значения вне каталога модели отклоняются до POST; у MIE-моделей `quality` и
+`background` не заявлены и отклоняются до HTTP (`resolution`/`aspect_ratio` у MIE
+заявлены — `gpt-5-4-image-2-mie.yaml`).
 `created` в конверте Polza **не immutable** (терминальное значение позже
 submit-значения) — логика на его неизменности не строится. Форма ответа
 `data[{url}]` (host `s3.polza.ai`, GET без Authorization) наблюдалась живой
