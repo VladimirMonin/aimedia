@@ -1,0 +1,65 @@
+schema_version: 2
+model_id: flux-3-image-klein
+name: FLUX 3 Image Klein
+family: image
+aliases: []
+providers:
+  polza:
+    remote_model_id: black-forest-labs/flux-3-image-klein
+    api_family: polza-media-v1
+    status: experimental
+    billing_currency: RUB
+    billing_unit: image
+    capabilities:
+      text_to_image: true
+      reference_images:
+        supported: true
+        max: 10
+      multiple_outputs: true
+    inputs:
+      prompt:
+        supported: true
+        required: true
+        max_chars: 5000
+      images:
+        supported: true
+        min: 0
+        max: 10
+    outputs:
+      images:
+        supported: true
+    parameters:
+      aspect_ratio:
+        type: enum
+        default: '1:1'
+        values: ['1:1', '4:3', '3:4', '3:2', '2:3', '16:9', '9:16', '21:9', '9:21']
+        description: "Каталог 2026-11-29: 9 значений дословно, default 1:1; live не проверялись."
+      resolution:
+        type: enum
+        values: [1K, 2K, 4K]
+        default: 1K
+        description: "Каталог называет поле image_resolution (Разрешение изображения, default 1K); adapter переименовывает resolution -> image_resolution."
+      output_format:
+        type: enum
+        values: [png, jpeg, webp]
+        default: png
+        description: "Каталог 2026-11-29: png/jpeg/webp (webp заявлен самой моделью), default png; gif не заявлен."
+      seed:
+        type: integer
+        min: 0
+        max: 2147483647
+      max_images:
+        type: integer
+        min: 1
+        max: 4
+        default: 1
+    verification:
+      checked_at: 2026-11-29
+      source: "https://polza.ai/api/v1/models/black-forest-labs/flux-3-image-klein (public GET 2026-11-29, exact detail FLUX 3 Image Klein) ; https://polza.ai/api/v1/models/catalog?type=image&limit=100&page=1 (public GET 2026-11-29) ; capture artifacts/metadata/refresh-new5-20261129/ (probe-evidence.json: все цели found) ; pricing by_resolution дословно: 1K=1.20000000, 2K=1.87500000, 4K=4.87500000 RUB за картинку, unit_parameter max_images (unitParam каталога) ; NOTES: default-тир каталога (4.87500000) совпадает с тиром 4K ; NOT_LIVE_VERIFIED: живых генераций нет, статус experimental — непроверённые модели не активируются"
+    pricing:
+      currency: RUB
+      unit_parameter: max_images
+      by_resolution:
+        1K: "1.20000000"
+        2K: "1.87500000"
+        4K: "4.87500000"

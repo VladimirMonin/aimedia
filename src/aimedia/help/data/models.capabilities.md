@@ -14,9 +14,10 @@ aimedia models show qwen-image-2-1 --json
 
 {{models}}
 
-Документированный каталог ≠ live-проверка. Все встроенные записи имеют статус
+Документированный каталог ≠ live-проверка. Семь записей имеют статус
 `active` (снятие флага experimental — решение владельца 29.11.2026 по evidence
-живых прогонов): обычный запуск требует только явный выбор модели,
+живых прогонов), пять новых записей каталога 2026-11-29 — `experimental`
+(живых проб нет). Обычный запуск требует только явный выбор модели,
 `--allow-experimental` нужен только моделям со статусом experimental.
 Проверено живьём — только случаи, явно перечисленные ниже; всё остальное
 documented, не проверено. Remote IDs и
@@ -110,3 +111,31 @@ CLI (T2) — отдельный следующий шаг.
 {{model:gpt-image-2-6-sunburst}}
 
 {{model:gpt-image-2-6-flare}}
+
+## Пять новых моделей каталога (experimental, 2026-11-29)
+
+`seedream-5-5`, `qwen-image-3`, `qwen-image-3-pro`, `flux-3-image`,
+`flux-3-image-klein` — документировано из публичного каталога Polza 2026-11-29, live НЕ проверялись.
+Статус `experimental` — обязательный флаг непроверённых моделей (запуск требует
+`--allow-experimental`), а не заявление live-поддержки. Маршрут у всех — Polza
+Media v1 (`/api/v1/media` и `/api/v1/images/generations`), upstream не закреплён.
+GIF/animation ни у одной из пяти не заявлены: `output_format` без `gif`,
+параметр `animation` отсутствует. Цены ниже — published metadata из каталога,
+не actual billing.
+
+Честные пометки (сведения не полны):
+
+- Seedream 5.5: DEFAULT-тир 15.52500000 и надбавка «+1.08 ₽ за каждый input-файл» (диапазоны 3.78..13.50/5.805..15.525) в плоский формат тарифа НЕ ложатся — НЕ МОДЕЛИРУЕМОЕ ограничение; в Registry только тиры 1K/1.5K=2.70000000 и 2K=4.72500000 без надбавок.
+- qwen/image-3: ставка image_output_per_million 3551040.00000000 — ровно ×1000 соседней gpt-image-2.6 (3551.04): подозрение на ошибку данных Polza, НЕ доказано; live не проверялся. Input-ставок нет — usage-контракт неполный.
+- flux-3-image: unitParam отсутствует — «не разобрано».
+- Значения resolution 1.5K/768 (Seedream/FLUX 3) заявлены каталогом моделей, но выходят за archived-enum ImageInputDto (0.5K/1K/2K/4K) и текущим adapter отклоняются до HTTP.
+
+{{model:seedream-5-5}}
+
+{{model:qwen-image-3}}
+
+{{model:qwen-image-3-pro}}
+
+{{model:flux-3-image}}
+
+{{model:flux-3-image-klein}}

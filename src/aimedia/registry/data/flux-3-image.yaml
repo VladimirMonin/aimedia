@@ -1,0 +1,53 @@
+schema_version: 2
+model_id: flux-3-image
+name: FLUX 3 Image
+family: image
+aliases: []
+providers:
+  polza:
+    remote_model_id: black-forest-labs/flux-3-image
+    api_family: polza-media-v1
+    status: experimental
+    billing_currency: RUB
+    billing_unit: image
+    capabilities:
+      text_to_image: true
+      reference_images:
+        supported: true
+        max: 10
+      multiple_outputs: false
+    inputs:
+      prompt:
+        supported: true
+        required: true
+      images:
+        supported: true
+        min: 0
+        max: 10
+    outputs:
+      images:
+        supported: true
+    parameters:
+      aspect_ratio:
+        type: enum
+        values: ['21:9', '2:1', '16:9', '3:2', '7:5', '4:3', '5:4', '1:1', '4:5', '3:4', '5:7', '2:3', '9:16', '1:2', '9:21', 'auto']
+        description: "Каталог 2026-11-29: 16 значений дословно (включая 7:5, 5:7, 2:1, 1:2, 9:21, auto), default не заявлен; live не проверялись."
+      resolution:
+        type: enum
+        values: ['768', '1K', '1.5K', '2K', '4K']
+        description: "Каталог называет поле image_resolution (default не заявлен); adapter переименовывает resolution -> image_resolution. Значения 768 и 1.5K заявлены моделью, но выходят за archived-enum ImageInputDto (0.5K/1K/2K/4K) и текущим adapter отклоняются до HTTP — ограничение маршрута, не каталога."
+      max_images:
+        type: integer
+        min: 1
+        max: 1
+    verification:
+      checked_at: 2026-11-29
+      source: "https://polza.ai/api/v1/models/black-forest-labs/flux-3-image (public GET 2026-11-29, exact detail FLUX 3 Image) ; https://polza.ai/api/v1/models/catalog?type=image&limit=100&page=1 (public GET 2026-11-29) ; capture artifacts/metadata/refresh-new5-20261129/ (probe-evidence.json: все цели found) ; pricing by_resolution дословно: 768=4.85308800, 1K=5.68166400, 1.5K=8.28576000, 2K=11.83680000, 4K=71.84937600 RUB за картинку; NOTES: unitParam отсутствует — «не разобрано» (unit_parameter не заявлен, значение не выдумывается); default-тир каталога (5.68166400) совпадает с тиром 1K ; NOT_LIVE_VERIFIED: живых генераций нет, статус experimental — непроверённые модели не активируются"
+    pricing:
+      currency: RUB
+      by_resolution:
+        "768": "4.85308800"
+        1K: "5.68166400"
+        1.5K: "8.28576000"
+        2K: "11.83680000"
+        4K: "71.84937600"

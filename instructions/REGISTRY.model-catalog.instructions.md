@@ -107,9 +107,13 @@ Registry v0.1 различает только:
   `qwen/image-2.1` и `google/gemini-3.1-flash-image-preview`, с источником/датой,
   без live_verified claims; изначально experimental с обязательным
   `--allow-experimental`. С 2026-11-29 (волна W3, решение владельца по evidence
-  живых прогонов 2.5/2.6) все семь записей — **active**: флаг нужен только
+  живых прогонов 2.5/2.6) существующие семь записей — **active**: флаг нужен только
   моделям со статусом experimental, гейт в `bootstrap.prepare_provider`
-  сохраняется для будущих experimental-моделей. Живых генераций Qwen/Gemini нет.
+  сохраняется для будущих experimental-моделей. Волна Ж (refresh-new5, public GET
+  каталога 2026-11-29) добавила пять записей schema v2 (`seedream-5-5`,
+  `qwen-image-3`, `qwen-image-3-pro`, `flux-3-image`, `flux-3-image-klein`) со
+  статусом **experimental** (documented, live не проверялись) — в каталоге 12
+  записей. Живых генераций Qwen/Gemini нет.
   Gemini refs консервативно ≤8 (Guide), несмотря на catalog 14. Missing unit
   parameter не выдумывается, >1 output отклоняется adapter до POST. Синтетические
   IDs остаются только в tests.

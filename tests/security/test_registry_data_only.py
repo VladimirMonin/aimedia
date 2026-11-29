@@ -13,8 +13,18 @@ from __future__ import annotations
 
 import pytest
 
-from aimedia.registry import UnsafeYamlTagError, parse_model_record
+from aimedia.registry import UnsafeYamlTagError, builtin_registry_dir, parse_model_record
 from aimedia.registry.errors import DuplicateYamlKeyError, InvalidRegistryFileError
+
+# Production-записи refresh-new5 (каталог Polza 2026-11-29): их YAML-тексты обязаны
+# оставаться data-only документами без явных тегов и директив.
+REFRESH_NEW5_FILES = (
+    "seedream-5-5.yaml",
+    "qwen-image-3.yaml",
+    "qwen-image-3-pro.yaml",
+    "flux-3-image.yaml",
+    "flux-3-image-klein.yaml",
+)
 
 
 def test_python_object_apply_tag_is_rejected() -> None:
@@ -144,3 +154,13 @@ def test_duplicate_key_and_tag_directive_are_rejected_in_schema_v2() -> None:
             "%TAG !e! tag:example.com,2020:\n---\n"
             "schema_version: 2\nid: ok\nname: N\nfamily: image\nv: !e!thing x\n"
         )
+
+
+def test_refresh_new5_production_files_are_data_only_documents() -> None:
+    """Новые файлы каталога 2026-11-29 — data-only: без `!!`-тегов и `%TAG`-директив."""
+    for name in REFRESH_NEW5_FILES:
+        text = (builtin_registry_dir() / name).read_text(encoding="utf-8")
+        assert "!!" not in text and "%TAG" not in text
+        record = parse_model_record(text)
+        assert record.model_id == name.removesuffix(".yaml")
+        assert set(record.providers) == {"polza"}

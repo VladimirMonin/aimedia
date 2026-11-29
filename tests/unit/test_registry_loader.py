@@ -468,15 +468,29 @@ def test_load_registry_root_missing_directory_is_empty(tmp_path: Path) -> None:
     assert load_registry_root(tmp_path / "absent") == ()
 
 
-def test_builtin_catalog_is_active_with_documented_provenance_not_live_verified() -> None:
+# Пять записей refresh-new5 (public GET каталога Polza 2026-11-29): experimental,
+# documented, live не проверялись; прежние семь записей не тронуты.
+REFRESH_NEW5_MODEL_IDS = frozenset(
+    {
+        "seedream-5-5",
+        "qwen-image-3",
+        "qwen-image-3-pro",
+        "flux-3-image",
+        "flux-3-image-klein",
+    }
+)
+
+
+def test_builtin_catalog_has_documented_provenance_not_live_verified() -> None:
     """Only official catalog bindings, with conservative Guide reference limit.
 
-    Статус `active` — lifecycle-решение владельца (29.11.2026, волна W3); он не
-    заменяет provenance: verification остаётся датированным источником без
-    live-подтверждения записи (`verified_at` не заполняется выдуманной датой).
+    Статус `active` семи записей — lifecycle-решение владельца (29.11.2026, волна
+    W3); он не заменяет provenance: verification остаётся датированным источником
+    без live-подтверждения записи (`verified_at` не заполняется выдуманной датой).
+    Пять записей refresh-new5 проверяются отдельно как `experimental`.
     """
     records = load_builtin_registry()
-    assert len(registry_files(builtin_registry_dir())) == len(records) == 7
+    assert len(registry_files(builtin_registry_dir())) == len(records) == 12
     assert {record.providers["polza"].remote_model_id for record in records} == {
         "qwen/image-2.1",
         "google/gemini-3.1-flash-image-preview",
@@ -485,11 +499,20 @@ def test_builtin_catalog_is_active_with_documented_provenance_not_live_verified(
         "openai/gpt-image-2.5-flare",
         "openai/gpt-image-2.6-sunburst",
         "openai/gpt-image-2.6-flare",
+        "bytedance/seedream-5-5",
+        "qwen/image-3",
+        "qwen/image-3-pro",
+        "black-forest-labs/flux-3-image",
+        "black-forest-labs/flux-3-image-klein",
     }
     for record in records:
         binding = record.providers["polza"]
-        assert binding.status.value == "active"
         assert binding.verification is not None and binding.verified_at is None
+    for record in records:
+        if record.model_id in REFRESH_NEW5_MODEL_IDS:
+            continue
+        binding = record.providers["polza"]
+        assert binding.status.value == "active"
         if not record.model_id.startswith("gpt-"):
             assert "polza.ai/api/v1/models/catalog" in binding.verification.source
             assert "max_images" not in binding.parameters
@@ -554,6 +577,38 @@ def test_builtin_catalog_is_active_with_documented_provenance_not_live_verified(
         assert binding.verification is not None
         assert binding.verification.checked_at == date(2026, 11, 29)
         assert "spike-r0" in binding.verification.source
+
+
+def test_builtin_catalog_refresh_new5_records_are_experimental_documented() -> None:
+    """Пять записей refresh-new5 (2026-11-29): experimental, documented, без live.
+
+    Источник — public GET каталога Polza (detail по каждому remote ID);
+    `verified_at` не заполняется выдуманной датой, алиасы не выдумываются
+    (коротких имён каталог не заявляет).
+    """
+    expected = {
+        "seedream-5-5": ("Seedream 5.5", "bytedance/seedream-5-5"),
+        "qwen-image-3": ("Qwen Image 3", "qwen/image-3"),
+        "qwen-image-3-pro": ("Qwen Image 3 Pro", "qwen/image-3-pro"),
+        "flux-3-image": ("FLUX 3 Image", "black-forest-labs/flux-3-image"),
+        "flux-3-image-klein": ("FLUX 3 Image Klein", "black-forest-labs/flux-3-image-klein"),
+    }
+    records = {record.model_id: record for record in load_builtin_registry()}
+    assert set(expected) <= set(records)
+    for model_id, (name, remote) in expected.items():
+        record = records[model_id]
+        binding = record.providers["polza"]
+        assert record.name == name
+        assert record.aliases == ()
+        assert binding.remote_model_id == remote
+        assert binding.status.value == "experimental"
+        assert binding.api_family == "polza-media-v1"
+        assert binding.upstream is None
+        assert binding.billing_currency == "RUB"
+        assert binding.verification is not None and binding.verified_at is None
+        assert binding.verification.checked_at == date(2026, 11, 29)
+        assert f"polza.ai/api/v1/models/{remote}" in binding.verification.source
+        assert "NOT_LIVE_VERIFIED" in binding.verification.source
 
 
 def test_pricing_schema_strict_token_and_resolution_groups() -> None:
