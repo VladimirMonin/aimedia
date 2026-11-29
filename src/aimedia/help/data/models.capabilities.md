@@ -2,7 +2,7 @@
 topic: models.capabilities
 title: Модели и ограничения
 summary: Единый effective Registry для validation/help/JSON
-status: experimental
+status: stable
 related: [image.generate, image.references, getting-started]
 ---
 # Модели

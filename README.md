@@ -28,9 +28,10 @@ aimedia --help
 `release-manifest.json` и `SHA256SUMS`. Сверьте constraints/checksums с текущими assets;
 после установки `direct_url.json` должен соответствовать payload тега из manifest.
 Исходная установка → `f7fb04e6` (81 package-файл, 25 pins) и Windows/Linux CI —
-исторические результаты, не проверка новых моделей. Каталог моделей —
-`active` (волна W3): `--allow-experimental` нужен только моделям со статусом
-experimental.
+исторические результаты, не проверка новых моделей. Каталог в опубликованном
+`v0.1.0` — 5 записей `experimental`: там `--allow-experimental` нужен всем
+моделям. В исходниках к 0.2.0 каталог — 12 записей `active` (волна W3): флаг
+нужен только моделям со статусом experimental.
 
 Если `v0.1.0` уже установлен и владелец явно разрешил обновление **того же тега**,
 обычный install может оставить прежнюю копию. После публикации обновлённых assets
@@ -135,13 +136,14 @@ aimedia image generate --model sunburst --prompt "A watercolor laboratory robot"
 ```
 
 Для Flare замените `sunburst` на `flare`. После обновления по прежнему тегу
-проверьте `aimedia models list`: в каталоге двенадцать записей (все `active`;
-production-факты у всех пяти новых — job 195 (sync-форма) и jobs 199–202
-(форма конверта `async:true`)) — пять моделей семейства до 2.6, две GPT Image 2.6 и пять новых
-моделей (LIVE_VERIFIED N1–N5 2026-11-29: text-to-image без референсов, cost
+проверьте `aimedia models list`: payload тега `v0.1.0` содержит пять записей
+каталога (все `experimental`). Двенадцать записей `active` — пять моделей
+семейства до 2.6, две GPT Image 2.6 и пять новых Polza — это разработка
+к 0.2.0 и в тег `v0.1.0` не входит: production-факты у всех пяти новых —
+job 195 (sync-форма) и jobs 199–202 (форма конверта `async:true`)
+(LIVE_VERIFIED N1–N5 2026-11-29: text-to-image без референсов, cost
 2.7/3.55104/4.73472/4.853088/1.2 RUB; референсы и другие тиры — documented).
-Баннер `0.1.0` сам по
-себе не отличает старую сборку от новой.
+Баннер `0.1.0` сам по себе не отличает старую сборку от новой.
 
 Retry (`jobs retry 1`) — новая платная попытка и новый Job.
 Sync — только известное remote execution, никогда submit. Timeout/Ctrl+C не

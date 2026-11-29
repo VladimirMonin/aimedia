@@ -19,7 +19,7 @@
 | R01 | Inline/file prompts не меняют порядок и текст | Сравнение compiled prompt после реального CLI argv и чтения БД | E02/E09 | `tests/cli/test_subprocess_generation.py::test_subprocess_generate_then_restart_reads_managed_copy_and_search` | PASSED (offline writer; review pending) | `artifacts/quality/complete-cli-sol61-writer/full-accepted-candidate/` |
 | R02 | Неподдерживаемые параметры не уходят в API | Invalid request + assertion `submit_count == 0` | E03/E07 | `tests/cli/test_complete_cli.py::test_semantic_and_output_errors_are_failed_jobs_without_post` | PASSED (offline writer; review pending) | `artifacts/quality/complete-cli-sol61-writer/full-accepted-candidate/` |
 | R03 | Model/provider IDs разрешаются однозначно | Alias/effective override tests + snapshot resolved IDs в истории | E03/E04 | `tests/unit/test_model_resolution.py; tests/integration/test_single_image.py` | PASSED (offline writer; review pending) | `artifacts/quality/complete-cli-sol61-writer/full-accepted-candidate/` |
-| R04 | Генерация и references работают через Polza | HTTP contracts + live evidence по отдельным режимам | E06/E10 | null | NOT_RUN | null |
+| R04 | Генерация и references работают через Polza | HTTP contracts + live evidence по отдельным режимам | E06/E10 | null | LIVE_VERIFIED (частично) | jobs 193/194/195/199–202 (source CLI), G2/G3 (гифки), N1–N5 (spike), 2026-11-29; installed smoke NOT_RUN (конверт 20/20); факты ниже |
 | R05 | Локальный файл соответствует объявленному формату | Decode, dimensions, MIME, byte size и SHA-256 | E05/E07 | `tests/cli/test_complete_cli.py::test_generate_restart_show_search_costs_copies_retry_and_clean_billing` | PASSED (offline writer; review pending) | `artifacts/quality/complete-cli-sol61-writer/full-accepted-candidate/` |
 | R06 | Outputs не перезаписываются при параллельном сохранении | Два simultaneous writers + проверка обоих исходных результатов | E05 | `tests/integration/test_output_collisions.py` | PASSED (offline writer; review pending) | `artifacts/quality/complete-cli-sol61-writer/full-accepted-candidate/` |
 | R07 | История переживает перезапуск | Новое соединение/процесс читает сохранённые prompts, inputs (path + SHA-256 и, после `CN-01`, managed-копию входа), refs (`remote_job_id` + `operation`), cost и artifacts | E04/E08 | `tests/cli/test_subprocess_generation.py; tests/cli/test_complete_cli.py` | PASSED (offline writer; review pending) | `artifacts/quality/complete-cli-sol61-writer/full-accepted-candidate/` |
@@ -40,6 +40,16 @@
 | R22 | Отсутствие ключа не ломает локальные команды | Subprocess help/models/history без ключа и без внешней сети | E01/E09 | `tests/cli/test_complete_cli.py::test_whole_stdout_json_for_local_and_argv_errors; installed_smoke.py` | PASSED (offline writer; review pending) | `artifacts/quality/complete-cli-sol61-writer/full-accepted-candidate/` |
 | R23 | Неполная финализация не маскирует платный failure | Remote success + local error → saved actual cost, error и recoverable ref | E07/E08 | `tests/cli/test_complete_cli.py::test_sync_reuses_real_persisted_partial_files_without_duplicate_cost_or_output; tests/integration/test_single_image.py` | PASSED (offline writer; review pending) | `artifacts/quality/complete-cli-sol61-writer/full-accepted-candidate/` |
 | R24 | Два локальных процесса не исполняют один Job одновременно | Cross-process contention test с одним фактическим submit | E08 | `tests/cli/test_subprocess_generation.py::test_subprocess_sigint_retains_ref_then_explicit_sync_has_no_post; tests/integration/test_execution_ownership.py` | PASSED (offline writer; review pending) | `artifacts/quality/complete-cli-sol61-writer/full-accepted-candidate/` |
+
+Факты live 2026-11-29 для R04 (словарь evidence плана: `LIVE_VERIFIED` не равен
+`PASSED` полной матрицы и не распространяется на непробные комбинации):
+
+| Факт | Cases | Уровень |
+|---|---|---|
+| GPT Image 2.6 text-to-image, sync-форма | jobs 193/194 | LIVE_VERIFIED |
+| GIF 9×200 мс, loop=0; gif+images — отказ сервера; frame_count проигнорирован | G2/G3 | LIVE_VERIFIED |
+| Пять новых моделей Polza: text-to-image без референсов | N1–N5 (spike), job 195 (sync) и jobs 199–202 (`async:true`, source CLI) | LIVE_VERIFIED |
+| Installed live smoke T2 | — | NOT_RUN (конверт платных попыток 20/20 исчерпан) |
 
 ## Уточнение `CN-01` (schema/связь и отдельный файловый шов) 🗂️
 

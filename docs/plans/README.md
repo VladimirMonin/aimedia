@@ -9,7 +9,7 @@
 | Рабочее имя | `aimedia`; имя пакета и команды окончательно фиксируется на этапе E00 |
 | Целевая версия | `0.1.0`, Git-тег `v0.1.0` |
 | Статус плана | Карта плана; фактические статусы этапов, принятые SHA, блокеры и слоты доказательств — в [`release-board.md`](release-board.md) |
-| Основная платформа приёмки | Windows; Linux — дополнительная обязательная среда автоматических проверок по предлагаемому плану |
+| Основная платформа приёмки | Windows; Linux — дополнительная обязательная среда автоматических проверок по предлагаемому плану. Change note: T2 Windows-only по решению владельца 29.11; Linux не проверялся |
 | Секреты разработки | Локальный `.env`, исключённый из Git; загрузка только явно |
 | Модель выполнения | Один процесс, SQLite, локальные файлы, несколько параллельных сетевых заданий |
 | Не входит в первый релиз | STT/TTS, текстовые генерации, embeddings, sqlite-vec, видео, GUI, MCP, сервер, брокер очередей |
@@ -53,7 +53,15 @@ uv tool; это именованное исключение к обычной im
 Приёмки f7 выше исторические; разрешение не означает выполненную публикацию.
 Действующая процедура — [RELEASE.verified-tool](../../instructions/RELEASE.verified-tool.instructions.md).
 
-**CURRENT — Sunburst/Flare и refresh v0.1.0, 2026-10-04:** implementation
+**CURRENT — подготовка 0.2.0, 2026-11-29:** закрыты C1–C5, L1, T1, W3 (12 записей
+каталога `active`), M1 catalog v2, M4A, L2, F1-GIF (`65397d4`) и пять новых моделей
+Polza с активацией фактами (N1–N5, jobs 195/199–202); production-маршрут закреплён
+`async:true`, биллинг qwen-image-3 — за output_units. Провайдеры 0.2.0 — Polza-only:
+OpenRouter (M2/M3) перенесён решением владельца. T2 Windows-only по решению
+владельца 29.11; Linux не проверялся; installed live smoke отменён (конверт 20/20).
+[Release notes 0.2.0](release-notes-0.2.0.md).
+
+**Исторический (2026-10-04) — Sunburst/Flare и refresh v0.1.0:** implementation
 `aacad812daf0d313fe262797334fbf525655d9d3` добавляет две отдельные модели; всего
 пять experimental bindings. Владелец явно разрешил обновить docs, push, перенос
 тега и переустановку обычного uv tool. Это изменение каталога/runtime относительно
@@ -695,7 +703,7 @@ Live-сценарии и визуальный просмотр результа�
 | R01 | Inline/file prompts не меняют порядок и текст | Сравнение compiled prompt после реального CLI argv и чтения БД | E02/E09 |
 | R02 | Неподдерживаемые параметры не уходят в API | Invalid request + assertion `submit_count == 0` | E03/E07 |
 | R03 | Model/provider IDs разрешаются однозначно | Alias/effective override tests + snapshot resolved IDs в истории | E03/E04 |
-| R04 | Генерация и references работают через Polza | HTTP contracts + live evidence по отдельным режимам | E06/E10 |
+| R04 | Генерация и references работают через Polza | HTTP contracts + live evidence по отдельным режимам; фактический статус 29.11.2026 — LIVE_VERIFIED частично (jobs 193/194/195/199–202, source CLI; installed NOT_RUN): факты — в [verification-matrix.md](verification-matrix.md) | E06/E10 |
 | R05 | Локальный файл соответствует объявленному формату | Decode, dimensions, MIME, byte size и SHA-256 | E05/E07 |
 | R06 | Outputs не перезаписываются при параллельном сохранении | Два simultaneous writers + проверка обоих исходных результатов | E05 |
 | R07 | История переживает перезапуск | Новое соединение/процесс читает сохранённые prompts, inputs (path + SHA-256), refs (`remote_job_id` + `operation`), cost и artifacts | E04/E08 |

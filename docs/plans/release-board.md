@@ -18,7 +18,7 @@
 | Offline/package/installed | Шесть Windows/Linux quick/full/release raw0; Windows1667 / Linux1663+4 junction SKIPPED; coverage93%; 81 package matches; Windows120 argv, Linux44 console, strict local TLS отдельно |
 | Реальная CLI-приёмка | 7 completed Jobs: Qwen1 + GPT6; три tiers/шесть ratios/ref0–3; 14 output files/6 managed refs; 20 new-process history/FTS/cost argv; SOL6.1 540 assertions raw0 + visual supplemental ACCEPT_SCOPED_LIVE_CLI |
 | E11 RELEASED | Public [VladimirMonin/aimedia](https://github.com/VladimirMonin/aimedia), [v0.1.0](https://github.com/VladimirMonin/aimedia/releases/tag/v0.1.0), annotated tag→f7, 6 assets, actual public Git-tag uv tool install/81 hashes/25 deps; native SOL6.1 independent311/raw0; GitHub CI Windows/Linux SUCCESS на CI-only76e614f; [отчёт](progress/e11-v0.1.0.publication.md) |
-| Остаточные ограничения | Catalog experimental; all15pairs/16refs live не заявлены; multiple outputs отложены CN-05; прежний unknown reserve77 RUB не освобождён. Новых блокеров принятого scope нет |
+| Остаточные ограничения | Catalog 12 записей `active` (волна W3, 29.11); all15pairs/16refs live не заявлены; multiple outputs отложены CN-05; прежний unknown reserve77 RUB не освобождён. Новых блокеров принятого scope нет |
 | Lifetime paid accounting | 21 attempted POST; known87.6 RUB + прежний unknown reserve77 RUB = conservative164.6/200 RUB. Новые7 POST: actual47 RUB; автоматических retries0, старые uncertain Jobs не изменялись |
 | Обязательный объём и отложенное | [`release-scope.md`](release-scope.md) + change notes `CN-01`–`CN-05` |
 | Требования R01–R24 | [`verification-matrix.md`](verification-matrix.md) |
@@ -485,3 +485,34 @@ Implementation `aacad812daf0d313fe262797334fbf525655d9d3`: Sunburst и Flare,
 Исторический live не доказывает генерацию новых моделей; paid POST0. Ключ настроен
 локально, GET Key HTTP200; secret не входит в Git/assets. Фактическую новую
 публикацию/установку фиксируют release manifest и receipts интегратора.
+
+## Волны 2026-11-29 — подготовка 0.2.0 🌊
+
+Состояние разработки к 0.2.0, не публикация и не accepted release. Уровни —
+словарь evidence плана (OFFLINE_TESTED/LIVE_VERIFIED).
+
+| Волна/срез | Что закрыто | Коммит | Уровень |
+|---|---|---|---|
+| C1 | Recovery receipt и `jobs reconcile` | `37f36b4` | OFFLINE_TESTED |
+| C2+C3 | История при утрате managed-файлов, проверка artifacts перед reuse, redirect guards verify | `55ef95e`, `1bf8744` | OFFLINE_TESTED |
+| C4+C5 | Retry с наследованием output intent, sync-many без обрыва соседей | `8b3b55c` | OFFLINE_TESTED |
+| L1 | Usage-метрики и Decimal в единой публичной проекции Job | `bf9f4ce` | OFFLINE_TESTED + live jobs 193/194 |
+| T1 | Offline proxy guard и секреты двух провайдеров | `591d227` | OFFLINE_TESTED |
+| W3 | Снятие experimental: 12 записей каталога `active` | `6e6a6af`, `b7725cf` | Решение владельца по evidence живых прогонов |
+| M1 | Registry schema v2, сохранённый route, canonical complexity | `b7590df`, `5fd5bb8` | OFFLINE_TESTED |
+| M4A | Bounded refresh каталожных metadata, честный incomplete | `e60fd22`, `5fd5bb8` | OFFLINE_TESTED |
+| L2 | Устойчивая диагностика, seams и ограниченный журнал | `d1db741` | OFFLINE_TESTED |
+| F1-GIF | `--native-format gif`, сохранение GIF native bytes | `65397d4` | OFFLINE_TESTED + live G2/G3 |
+| 5 новых моделей Polza | `seedream-5-5`, `qwen-image-3`, `qwen-image-3-pro`, `flux-3-image`, `flux-3-image-klein` | `ed2c1ca`, `883a257` | LIVE_VERIFIED N1–N5 + jobs 195/199–202 |
+| И-блок | Маршрут `async:true` закреплён, честный биллинг qwen-image-3 в help | `70bcd0b` | LIVE_VERIFIED jobs 199–202 |
+
+Change notes выпуска 0.2.0:
+
+- **T2 Windows-only по решению владельца 29.11; Linux не проверялся.**
+- OpenRouter (M2/M3) перенесён за 0.2.0 решением владельца: провайдеры — Polza-only.
+- Installed live smoke T2 отменён: конверт платных попыток 20/20 исчерпан
+  (резерв двух вызовов израсходован на jobs 193/194) — NOT_RUN.
+- Миграция схемы нет; downgrade со старым бинарником не обещается.
+
+Состав выпуска, уровни доказательств и NOT_RUN/NOT_LIVE —
+[release-notes-0.2.0.md](release-notes-0.2.0.md).
