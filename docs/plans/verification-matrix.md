@@ -67,13 +67,29 @@ bytedance/seedream-5-5 не поддерживает параметр max_images
 **Текущий статус 2026-11-30:** 0.2.0 опубликован (`aimedia 0.2.0`,
 published_at 2026-11-29T20:12:47Z; annotated tag object
 `31bcc72b2a4abf60ccdfa47d910a62bbfa6cef40` → peeled `f97d4fb`; 4 assets:
-wheel/sdist/runtime-constraints.txt/SHA256SUMS). R21 для 0.2.0/refresh —
-`NOT_RUN`: scoped reinstall-сверка `direct_url.commit_id` ↔ peeled SHA для
+wheel/sdist/runtime-constraints.txt/SHA256SUMS). R21 для refresh —
+`NOT_RUN` (installed live для 0.2.0 закрыт пост-релизно — см. «После выпуска
+0.2.0, к 0.2.1» ниже): scoped reinstall-сверка `direct_url.commit_id` ↔ peeled SHA для
 refresh не выполнялась (чек-лист ревью); установка опубликованных bytes
 проверялась при публикации (ревью: «старые 15/15» — эти проверки не выдаются
 за проверку новых assets). `release-manifest.json` добавляется при refresh 0.2.0
 (кандидат по f97d4fb готов; финальный — с source_commit итогового дерева).
 Строки R01–R24 — историческая матрица v0.1.0, не переписываются.
+
+**После выпуска 0.2.0, к 0.2.1 (волна П-4, 2026-11-30):** R21 (installed live) —
+LIVE_VERIFIED пост-релизно: T2-1/T2-2 (jobs 1–2; установленный CLI aimedia 0.2.0
+из wheel sha256
+`9fd9b26c4b4a24ff2146806c21f44aa6752a3856405d7e2f04d110ca9a30ee78` (= `artifacts/release-assets-refresh/aimedia-0.2.0-py3-none-any.whl` — ассет refresh v0.2.0, ОПУБЛИКОВАННЫЙ на GitHub: дайджест совпадает; НЕ прежние ассеты f97d4fb `036b3c10…`, консервация `artifacts/release-assets-0.2.0-original-f97d4fb/`),
+чистый venv 3.12.12) — flux-3-image-klein 1K, job 1, cost 1.2 (ровно тир), PNG
+1024x1024; seedream-5-5 1K, job 2, cost 2.7 (ровно тир), PNG 1024x1024. Живое
+native-сохранение GIF — LIVE_VERIFIED: job 3 (`--native-format gif`,
+gpt-image-2-6-sunburst), cost 4.1902272, result.gif 853417 B, 9 кадров x 200 мс,
+loop=0 (infinite), sha256
+`ae43528d773323d913403eb3ce40e50c39d2be1a838eaf7057b1b98f67c8e2c7`.
+N9/N17 — `open_processing_final`: всего 11 GET-only проходов, cost unknown не
+ноль (ожидания 5.208192 и 4.875). Бюджет итерации 2: попытки 19, известно
+64.2627264/100 ₽ (остаток по известным 35.7372736 ₽), с резервами 85.1737264 ₽
+(свободно 14.8262736), uncertain 0.
 
 ## Уточнение `CN-01` (schema/связь и отдельный файловый шов) 🗂️
 
