@@ -61,11 +61,11 @@ providers:
         description: Каталог 2.6 объявляет 1-10; продуктовый cap — один результат на запрос.
     verification:
       checked_at: 2026-11-29
-      source: "https://polza.ai/api/v1/models/catalog?search=flare&type=image (public GET, exact-детали openai/gpt-image-2.6-flare) ; aimedia-api-spike-r0/evidence/case-P02.json, ledger.json (живая R0-проба Media v1 29.11.2026: t2i, provider.only=[openai], allow_fallbacks=false, async, артефакт data[{url}] на s3.polza.ai без Authorization, cost_rub точный Decimal; input.quality=low принят без echo — применение не доказано; aspect_ratio/background live не пробовались — декларации каталога; upstream openai, не MIE) ; pricing block fields (public GET 2026-11-29): prompt_per_million 587.808 / completion_per_million 3526.848 / image_input_per_million 940.4928 / image_output_per_million 3526.848 RUB за миллион (completion_per_million — chat-style alias, равен image_output) ; live CLI smoke 29.11.2026 через source CLI (job 194, aimedia-api-spike-r0/evidence/cli-smoke-P06.json): reference + quality=low, completed ~9 с, cost_rub 3.44431976 RUB, usage int 66/962/1028, артефакт outputs/194/result.png byte-verified; production payload (вкл. input.max_images:1) принят без echo/warnings — уровень приёма payload, применение quality/background не доказано; закрывает условный P04 (reference на Flare); парный t2i-прогон sunburst — job 193, cli-smoke-P05.json, 2.35299542 RUB"
+      source: "https://polza.ai/api/v1/models/catalog?search=flare&type=image (public GET, exact-детали openai/gpt-image-2.6-flare) ; aimedia-api-spike-r0/evidence/case-P02.json, ledger.json (живая R0-проба Media v1 29.11.2026: t2i, provider.only=[openai], allow_fallbacks=false, async, артефакт data[{url}] на s3.polza.ai без Authorization, cost_rub точный Decimal; input.quality=low принят без echo — применение не доказано; aspect_ratio/background live не пробовались — декларации каталога; upstream openai, не MIE) ; pricing block fields (public GET 2026-11-29): prompt_per_million 587.808 / completion_per_million 3526.848 / image_input_per_million 940.4928 / image_output_per_million 3526.848 RUB за миллион (completion_per_million — chat-style alias, равен image_output) ; обновлено по публичному каталогу 2026-11-29 (capture artifacts/metadata/refresh-20261129/); предыдущие значения 587.808/3526.848/940.4928 действовали на транзакции 18–29.11 (jobs 193/194, G2/G3) ; live CLI smoke 29.11.2026 через source CLI (job 194, aimedia-api-spike-r0/evidence/cli-smoke-P06.json): reference + quality=low, completed ~9 с, cost_rub 3.44431976 RUB, usage int 66/962/1028, артефакт outputs/194/result.png byte-verified; production payload (вкл. input.max_images:1) принят без echo/warnings — уровень приёма payload, применение quality/background не доказано; закрывает условный P04 (reference на Flare); парный t2i-прогон sunburst — job 193, cli-smoke-P05.json, 2.35299542 RUB"
     pricing:
       currency: RUB
       per_million:
-        prompt_per_million: "587.808"
-        completion_per_million: "3526.848"
-        image_input_per_million: "940.4928"
-        image_output_per_million: "3526.848"
+        prompt_per_million: "591.84000000"
+        completion_per_million: "3551.04000000"
+        image_input_per_million: "946.94400000"
+        image_output_per_million: "3551.04000000"

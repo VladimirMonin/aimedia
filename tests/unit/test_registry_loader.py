@@ -569,10 +569,10 @@ def test_builtin_catalog_has_documented_provenance_not_live_verified() -> None:
         assert binding.pricing is not None
         assert binding.pricing.by_resolution == {}
         assert binding.pricing.per_million == {
-            "prompt_per_million": Decimal("587.808"),
-            "completion_per_million": Decimal("3526.848"),
-            "image_input_per_million": Decimal("940.4928"),
-            "image_output_per_million": Decimal("3526.848"),
+            "prompt_per_million": Decimal("591.84000000"),
+            "completion_per_million": Decimal("3551.04000000"),
+            "image_input_per_million": Decimal("946.94400000"),
+            "image_output_per_million": Decimal("3551.04000000"),
         }
         assert binding.verification is not None
         assert binding.verification.checked_at == date(2026, 11, 29)

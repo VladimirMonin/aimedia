@@ -1714,7 +1714,7 @@ def test_gpt26_openai_route_controls_and_usage_ints_in_history(
     assert view["status"] == "active"
     assert view["inputs"]["prompt"]["max_chars"] is None
     assert view["pricing"]["by_resolution"] == {}
-    assert view["pricing"]["per_million"]["prompt_per_million"] == "587.808"
+    assert view["pricing"]["per_million"]["prompt_per_million"] == "591.84000000"
     assert remote in invoke(runner, ["help", "models.capabilities"])["data"]["markdown"]
 
     server.expected_model = remote

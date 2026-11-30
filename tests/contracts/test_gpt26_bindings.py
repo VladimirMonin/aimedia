@@ -76,6 +76,53 @@ LIVE_USAGE = {
 SYNTHETIC_CREDENTIAL = "sk-gpt26-binding-canary-not-a-real-key"
 REMOTE_ID = "gen_2238241717429604353"
 
+# Волна Ц: published-ставки 2.6 после дрейфа каталога +0.69% (2026-11-29).
+# Verbatim-фикстура капчура wave В (artifacts/metadata/refresh-20261129/evidence.json;
+# каталог `artifacts/` вне Git — точные строки закреплены здесь дословно).
+PRICING_26_REFRESH_20261129 = {
+    "prompt_per_million": "591.84000000",
+    "completion_per_million": "3551.04000000",
+    "image_input_per_million": "946.94400000",
+    "image_output_per_million": "3551.04000000",
+}
+# Прежние значения (действовали на транзакции 18–29.11: jobs 193/194, G2/G3).
+PRICING_26_BEFORE_DRIFT = {
+    "prompt_per_million": "587.808",
+    "completion_per_million": "3526.848",
+    "image_input_per_million": "940.4928",
+    "image_output_per_million": "3526.848",
+}
+
+
+@pytest.mark.parametrize("model,remote,alias", MODELS)
+def test_26_pricing_matches_refresh_20261129_verbatim_and_drifted(
+    model: str, remote: str, alias: str
+) -> None:
+    """Волна Ц: новые ставки дословно против капчура; anti-flake новое != старое.
+
+    Фикстура не тривиальна: каждая ставка отличается от прежней (дрейф +0.69%);
+    прежние значения остаются в verification.source как история транзакций
+    18–29.11 (jobs 193/194, G2/G3) — история не затирается.
+    """
+    effective = resolver().resolve(alias, "polza")
+    pricing = effective.pricing
+    assert pricing is not None and pricing.per_million is not None
+    assert {key: str(value) for key, value in pricing.per_million.items()} == (
+        PRICING_26_REFRESH_20261129
+    )
+    for key, old in PRICING_26_BEFORE_DRIFT.items():
+        assert PRICING_26_REFRESH_20261129[key] != old
+        assert Decimal(PRICING_26_REFRESH_20261129[key]) != Decimal(old)
+    source = effective.verification.source if effective.verification else ""
+    assert (
+        "обновлено по публичному каталогу 2026-11-29 "
+        "(capture artifacts/metadata/refresh-20261129/)" in source
+    )
+    assert (
+        "предыдущие значения 587.808/3526.848/940.4928 действовали на транзакции "
+        "18–29.11 (jobs 193/194, G2/G3)" in source
+    )
+
 
 def resolver() -> ModelResolver:
     return ModelResolver(load_builtin_registry())
@@ -255,10 +302,10 @@ def test_views_match_yaml_record(model: str, remote: str, alias: str):
     # Токенный тариф: только per_million-ставки, без by_resolution-тиров.
     assert view.pricing is not None and view.pricing.by_resolution == {}
     assert view.pricing.per_million == {
-        "prompt_per_million": Decimal("587.808"),
-        "completion_per_million": Decimal("3526.848"),
-        "image_input_per_million": Decimal("940.4928"),
-        "image_output_per_million": Decimal("3526.848"),
+        "prompt_per_million": Decimal("591.84000000"),
+        "completion_per_million": Decimal("3551.04000000"),
+        "image_input_per_million": Decimal("946.94400000"),
+        "image_output_per_million": Decimal("3551.04000000"),
     }
     assert view.provenance.status is ProvenanceStatus.DOCUMENTED
     assert view.provenance.checked_at is not None
