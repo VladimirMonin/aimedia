@@ -113,8 +113,12 @@ Registry v0.1 различает только:
   пробы З, 2026-11-29) добавила пять записей schema v2 (`seedream-5-5`,
   `qwen-image-3`, `qwen-image-3-pro`, `flux-3-image`, `flux-3-image-klein`) — все
   12 записей **active**; пять новых подтверждены LIVE_VERIFIED N1–N5
-  (text-to-image без референсов: cost 2.7/3.55104/4.73472/4.853088/1.2 RUB; refs
-  и другие тиры остаются documented/NOT_LIVE). Живых генераций прежних
+  (text-to-image без референсов: cost 2.7/3.55104/4.73472/4.853088/1.2 RUB) и
+  слоем N6–N21 (2026-11-30: refs 4/5 live + pro N9 — открытый факт, 1.5K live,
+  klein 4K — открыт). Факт max_images seedream (N15, 2026-11-30): сервер
+  отклоняет max_images=2 дословно «Модель bytedance/seedream-5-5 не поддерживает
+  параметр max_images.» (HTTP 400, списания нет) — параметр в записи не заявлен,
+  adapter его не отправляет. Живых генераций прежних
   `qwen/image-2.1` и Gemini нет.
   Gemini refs консервативно ≤8 (Guide), несмотря на catalog 14. Missing unit
   parameter не выдумывается, >1 output отклоняется adapter до POST. Синтетические

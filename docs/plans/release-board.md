@@ -505,6 +505,17 @@ Implementation `aacad812daf0d313fe262797334fbf525655d9d3`: Sunburst и Flare,
 | F1-GIF | `--native-format gif`, сохранение GIF native bytes | `65397d4` | OFFLINE_TESTED + live G2/G3 |
 | 5 новых моделей Polza | `seedream-5-5`, `qwen-image-3`, `qwen-image-3-pro`, `flux-3-image`, `flux-3-image-klein` | `ed2c1ca`, `883a257` | LIVE_VERIFIED N1–N5 + jobs 195/199–202 |
 | И-блок | Маршрут `async:true` закреплён, честный биллинг qwen-image-3 в help | `70bcd0b` | LIVE_VERIFIED jobs 199–202 |
+| Волна Ц | Цены GPT Image 2.6 по дрейфу каталога +0.69% (587.808/3526.848/940.4928 → 591.84000000/3551.04000000/946.94400000) | `cf90e2c` | Capture `artifacts/metadata/refresh-20261129/` + OFFLINE_TESTED |
+| Волна П | Отложенные факты и повторы: референсы N7–N11 (надбавки Seedream +1.08/input и qwen +10%/ref подтверждены), Flare GIF N6 (9×200, loop=0, 4.1902272), повтор G1 N19 (отказ gif+images жив), повторы N20/N21 | спайк (iterация 2, без коммита) | LIVE_VERIFIED; N9 — открытый факт (gen_2238536135398658049) |
+| Волна П2 | Множители max_images N12–N14 (ровно в N), 400-отказ seedream N15 (без списания), тиры 1.5K N16/N18, 4K N17 | спайк (iterация 2, без коммита) | LIVE_VERIFIED + 400-отказ; N17 — открытый факт (gen_2238537403487490049) |
+| Волна П3 | GET-only закрытие N9/N17 (3 прохода, 0 POST) + вердикт латентности | спайк (iterация 2, без коммита) | ОТКРЫТЫЕ ФАКТЫ: processing, cost unknown не ноль |
+
+Факты 2026-11-30 (итерация 2, owner grant 100 ₽): 16 попыток, известно
+56.1724992 ₽ / 100 (остаток 43.8275008), open-счётчик 2 (N9/N17), uncertain 0.
+Вердикт повторов N20/N21: латентность моделей 48-58 с (58.021 с / 48.341 с) —
+при таймауте клиента ~30 с уходят в uncertain, при 90 с штатно; это не сбой
+Polza. Раскладка N-кейсов по П/П2 — рабочая (артефакты спайка маркируют
+итерацию 2 целиком: `aimedia-api-spike-r0/evidence/wave-P-summary.json`).
 
 Change notes выпуска 0.2.0:
 

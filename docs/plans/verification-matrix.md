@@ -50,6 +50,16 @@
 | GIF 9×200 мс, loop=0; gif+images — отказ сервера; frame_count проигнорирован | G2/G3 | LIVE_VERIFIED |
 | Пять новых моделей Polza: text-to-image без референсов | N1–N5 (spike), job 195 (sync) и jobs 199–202 (`async:true`, source CLI) | LIVE_VERIFIED |
 | Installed live smoke T2 | — | NOT_RUN (конверт платных попыток 20/20 исчерпан) |
+| Волна Ц: цены GPT Image 2.6 +0.69% по каталогу 2026-11-29 | capture refresh-20261129, `cf90e2c` | OFFLINE_TESTED (данные) |
+| Волна П: референсы 4/5 (надбавки +1.08/input Seedream и +10%/ref qwen подтверждены), Flare GIF N6 (9×200, loop=0), повтор G1 N19 (отказ gif+images жив), повторы N20/N21 | N6–N11, N19–N21 | LIVE_VERIFIED; N9 — открытый факт (gen_2238536135398658049) |
+| Волна П2: множители max_images ровно в N (N12–N14), 400-отказ seedream без списания (N15), тиры 1.5K live (N16/N18), 4K klein (N17) | N12–N18 | LIVE_VERIFIED + 400-отказ; N17 — открытый факт (gen_2238537403487490049) |
+| Волна П3: GET-only закрытие N9/N17 (3 прохода, 0 POST) | N9/N17 | ОТКРЫТЫЕ ФАКТЫ: processing, cost unknown не ноль |
+
+Факты 2026-11-30 (итерация 2): 16 попыток, известно 56.1724992 ₽ / 100
+(остаток 43.8275008), open-счётчик 2 (N9/N17), uncertain 0. Вердикт повторов
+N20/N21: латентность моделей 48-58 с при таймауте клиента ~30 с (не сбой Polza).
+N15: HTTP 400 дословно «Модель bytedance/seedream-5-5 не поддерживает параметр
+max_images.», списания нет.
 
 ## Уточнение `CN-01` (schema/связь и отдельный файловый шов) 🗂️
 

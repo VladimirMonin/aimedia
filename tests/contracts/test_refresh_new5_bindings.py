@@ -236,6 +236,63 @@ PRODUCTION_LAYER = {
     "flux-3-image": ("job_id 202", "flux-3-image.png"),
     "flux-3-image-klein": ("job_id 199", "flux-3-image-klein.png"),
 }
+# Факты волн П/П2/П3 (итерация 2, 2026-11-30) — дословно из
+# aimedia-api-spike-r0/evidence/wave-P-summary.json, wave-P3-closure.json, case-N*.json.
+WAVE_P_FACTS = {
+    "seedream-5-5": (
+        "LIVE_VERIFIED N7",
+        "3.78 = 2.70+1.08",
+        "НАДБАВКА +1.08 ₽ за каждый input-файл ПОДТВЕРЖДЕНА",
+        "LIVE_VERIFIED N16",
+        "1536x1536",
+        "N15",
+        "не поддерживает параметр max_images",
+        "списания нет",
+    ),
+    "qwen-image-3": (
+        "LIVE_VERIFIED N8",
+        "3.906144 = 3.55104x1.1",
+        "+10% за ref (не моделируется в pricing",
+        "LIVE_VERIFIED N14",
+        "8350=2x4175",
+        "7.10208=2x3.55104",
+        "LIVE_VERIFIED N20",
+        "58.021",
+    ),
+    "qwen-image-3-pro": (
+        "ОТКРЫТЫЙ ФАКТ",
+        "gen_2238536135398658049",
+        "открыто, cost unknown не ноль",
+        "LIVE_VERIFIED N13",
+        "9.46944=2x4.73472",
+        "LIVE_VERIFIED N21",
+        "48.341",
+    ),
+    "flux-3-image": (
+        "LIVE_VERIFIED N10",
+        "4.853088 ровно",
+        "LIVE_VERIFIED N18",
+        "8.28576 ровно",
+        "2048x1152",
+        "дорогой тир 71.85",
+    ),
+    "flux-3-image-klein": (
+        "LIVE_VERIFIED N11",
+        "1.2 ровно",
+        "LIVE_VERIFIED N12",
+        "2.4=2x1.2",
+        "ОТКРЫТЫЙ ФАКТ",
+        "gen_2238537403487490049",
+        "открыто, cost unknown не ноль",
+    ),
+}
+# Verbatim-фикстура case-N15.json (submit.response_sanitized.error, 2026-11-30):
+# HTTP 400 explicit_rejection, max_images=2 у seedream; списания нет.
+CASE_N15_ERROR_VERBATIM = {
+    "code": "BAD_REQUEST",
+    "message": "Модель bytedance/seedream-5-5 не поддерживает параметр max_images.",
+    "trace_id": "a7a81350-6877-4b5b-a38e-c6c69fa5428f",
+}
 
 
 def resolver() -> ModelResolver:
@@ -399,6 +456,36 @@ def test_new5_two_layer_verification_spike_and_production(model: str) -> None:
     for fragment in ("pinned upstream", "async:true"):
         assert fragment in source
     for fragment in PRODUCTION_LAYER[model]:
+        assert fragment in source
+
+
+@pytest.mark.parametrize("model", WAVE_P_FACTS)
+def test_new5_wave_p_facts_recorded_verbatim(model: str) -> None:
+    """Волны П/П2/П3 (N6–N21): факты в verification дословно, open — как open.
+
+    Референсы/множители/тиры подтверждены живьём; N9/N17 — открытые факты
+    (открыто, cost unknown не ноль); N15 — 400-отказ seedream без списания.
+    """
+    effective = resolver().resolve(model, "polza")
+    source = effective.verification.source if effective.verification else ""
+    for fragment in WAVE_P_FACTS[model]:
+        assert fragment in source
+
+
+def test_seedream_max_images_400_fact_pinned_by_case_n15_fixture() -> None:
+    """N15 (anti-flake): 400 дословно против фикстуры case-N15; списания нет.
+
+    Сервер отклоняет >1/параметр max_images у seedream; параметр в записи не
+    заявлен (adapter его не отправляет), локально >1 отказывает до POST.
+    """
+    message = CASE_N15_ERROR_VERBATIM["message"]
+    assert message == "Модель bytedance/seedream-5-5 не поддерживает параметр max_images."
+    assert CASE_N15_ERROR_VERBATIM["trace_id"] == "a7a81350-6877-4b5b-a38e-c6c69fa5428f"
+    effective = resolver().resolve("seedream-5-5", "polza")
+    assert "max_images" not in effective.parameters
+    source = effective.verification.source if effective.verification else ""
+    assert message in source
+    for fragment in ("max_images=2", "HTTP 400", "explicit_rejection", "списания нет"):
         assert fragment in source
 
 
@@ -612,5 +699,11 @@ def test_help_topic_documents_new5_with_honest_notes() -> None:
         "«+1.08 ₽ за каждый input-файл»",
         "«1M токенов»",
         "«не разобрано»",
+        "4.1902272",
+        "не поддерживает параметр max_images",
+        "3.906144",
+        "открыто, cost unknown не ноль",
+        "48-58 с",
+        "дорогой тир 71.85",
     ):
         assert fragment in topic.markdown

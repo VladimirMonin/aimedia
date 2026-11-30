@@ -142,7 +142,8 @@ aimedia image generate --model sunburst --prompt "A watercolor laboratory robot"
 к 0.2.0 и в тег `v0.1.0` не входит: production-факты у всех пяти новых —
 job 195 (sync-форма) и jobs 199–202 (форма конверта `async:true`)
 (LIVE_VERIFIED N1–N5 2026-11-29: text-to-image без референсов, cost
-2.7/3.55104/4.73472/4.853088/1.2 RUB; референсы и другие тиры — documented).
+2.7/3.55104/4.73472/4.853088/1.2 RUB; референсы подтверждены волнами П/П2 (4/5 live, pro — открытый факт), тиры 1.5K
+live, klein 4K — открыт, flux 4K — NOT_LIVE).
 Баннер `0.1.0` сам по себе не отличает старую сборку от новой.
 
 Retry (`jobs retry 1`) — новая платная попытка и новый Job.

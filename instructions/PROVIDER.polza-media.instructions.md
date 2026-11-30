@@ -158,10 +158,15 @@ provenance/NOT_LIVE_VERIFIED остаётся отдельной осью
 В том же условии fixed-MIE route для records выше (и у route `upstream=openai`)
 `build_media_request` добавляет **top-level JSON boolean `async: true`** до
 проверки окончательных `serialize_media_request` bytes. Single output (`input.max_images=1` для GPT MIE), references и fixed routing не меняются. Caller `provider_options`
-не могут ни выключить, ни переопределить async; generic/synthetic/near-match
-mapping остаётся без async. Новых model tables, DTO/config/CLI flags нет.
+не могут ни выключить, ни переопределить async; async:true закреплён всеми
+маршрутами конверта (И3: и generic/synthetic/near-match mapping отправляют его
+тоже). Новых model tables, DTO/config/CLI flags нет.
 Источник — `docs/Post Media.txt` (MediaRequestDto async); это documented request,
 не подтверждение live async latency/acknowledgement для этих bindings.
+Факт (волны П/П3, 2026-11-30, повторы N20/N21, LIVE_VERIFIED): «sync-submit
+медленных моделей 48–58 с; таймаут клиента ~30 с даёт SUBMIT_UNCERTAIN;
+закреплён async:true» (дословно 58.021 с / 48.341 с; симптом jobs 196/197 от
+29.11 — латентность моделей, не сбой Polza; при 90 с проходит штатно).
 
 Принимается только существующий canonical response: безопасный `id`,
 `object: media.generation` и известный `status`. `pending`/`processing` дают exact
