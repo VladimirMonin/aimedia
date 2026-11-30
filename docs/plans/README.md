@@ -53,12 +53,17 @@ uv tool; это именованное исключение к обычной im
 Приёмки f7 выше исторические; разрешение не означает выполненную публикацию.
 Действующая процедура — [RELEASE.verified-tool](../../instructions/RELEASE.verified-tool.instructions.md).
 
-**CURRENT — подготовка 0.2.0, 2026-11-29:** закрыты C1–C5, L1, T1, W3 (12 записей
+**CURRENT — 0.2.0 ОПУБЛИКОВАН 2026-11-29T20:12:47Z (annotated tag object
+`31bcc72b2a4abf60ccdfa47d910a62bbfa6cef40` → peeled `f97d4fb`); подготовка
+refresh v0.2.0:** состав 0.2.0 — C1–C5, L1, T1, W3 (12 записей
 каталога `active`), M1 catalog v2, M4A, L2, F1-GIF (`65397d4`) и пять новых моделей
 Polza с активацией фактами (N1–N5, jobs 195/199–202); production-маршрут закреплён
 `async:true`, биллинг qwen-image-3 — за output_units. Провайдеры 0.2.0 — Polza-only:
 OpenRouter (M2/M3) перенесён решением владельца. T2 Windows-only по решению
 владельца 29.11; Linux не проверялся; installed live smoke отменён (конверт 20/20).
+Текущие хвосты: open-факты N9/N17 и unknown-списания (N9/N15/N17/N19 плюс G1 и
+jobs 196/197) ждут внешнего сверения биллинга; refresh — по чек-листу ревью
+(release-manifest.json/SHA256SUMS/перетег) после закрытия P1.
 [Release notes 0.2.0](release-notes-0.2.0.md).
 
 **Исторический (2026-10-04) — Sunburst/Flare и refresh v0.1.0:** implementation

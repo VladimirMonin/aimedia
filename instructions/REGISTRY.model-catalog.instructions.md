@@ -117,7 +117,8 @@ Registry v0.1 различает только:
   слоем N6–N21 (2026-11-30: refs 4/5 live + pro N9 — открытый факт, 1.5K live,
   klein 4K — открыт). Факт max_images seedream (N15, 2026-11-30): сервер
   отклоняет max_images=2 дословно «Модель bytedance/seedream-5-5 не поддерживает
-  параметр max_images.» (HTTP 400, списания нет) — параметр в записи не заявлен,
+  параметр max_images.» (HTTP 400 подтверждён; списание — unknown до внешней
+  сверки) — параметр в записи не заявлен,
   adapter его не отправляет. Живых генераций прежних
   `qwen/image-2.1` и Gemini нет.
   Gemini refs консервативно ≤8 (Guide), несмотря на catalog 14. Missing unit

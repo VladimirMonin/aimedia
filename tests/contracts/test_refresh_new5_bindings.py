@@ -247,7 +247,8 @@ WAVE_P_FACTS = {
         "1536x1536",
         "N15",
         "не поддерживает параметр max_images",
-        "списания нет",
+        "HTTP 400 подтверждён",
+        "списание — unknown до внешней сверки",
     ),
     "qwen-image-3": (
         "LIVE_VERIFIED N8",
@@ -287,7 +288,8 @@ WAVE_P_FACTS = {
     ),
 }
 # Verbatim-фикстура case-N15.json (submit.response_sanitized.error, 2026-11-30):
-# HTTP 400 explicit_rejection, max_images=2 у seedream; списания нет.
+# HTTP 400 explicit_rejection, max_images=2 у seedream; списание — unknown до
+# внешней сверки (billing-полей нет, ledger amount: unknown).
 CASE_N15_ERROR_VERBATIM = {
     "code": "BAD_REQUEST",
     "message": "Модель bytedance/seedream-5-5 не поддерживает параметр max_images.",
@@ -464,7 +466,8 @@ def test_new5_wave_p_facts_recorded_verbatim(model: str) -> None:
     """Волны П/П2/П3 (N6–N21): факты в verification дословно, open — как open.
 
     Референсы/множители/тиры подтверждены живьём; N9/N17 — открытые факты
-    (открыто, cost unknown не ноль); N15 — 400-отказ seedream без списания.
+    (открыто, cost unknown не ноль); N15 — HTTP 400 подтверждён, списание —
+    unknown до внешней сверки.
     """
     effective = resolver().resolve(model, "polza")
     source = effective.verification.source if effective.verification else ""
@@ -473,10 +476,12 @@ def test_new5_wave_p_facts_recorded_verbatim(model: str) -> None:
 
 
 def test_seedream_max_images_400_fact_pinned_by_case_n15_fixture() -> None:
-    """N15 (anti-flake): 400 дословно против фикстуры case-N15; списания нет.
+    """N15 (anti-flake): 400 дословно против фикстуры case-N15; списание unknown.
 
     Сервер отклоняет >1/параметр max_images у seedream; параметр в записи не
     заявлен (adapter его не отправляет), локально >1 отказывает до POST.
+    Billing-полей в case-N15 нет, ledger хранит `amount: unknown` — списание
+    остаётся unknown до внешней сверки (unknown не превращается в ноль).
     """
     message = CASE_N15_ERROR_VERBATIM["message"]
     assert message == "Модель bytedance/seedream-5-5 не поддерживает параметр max_images."
@@ -485,7 +490,13 @@ def test_seedream_max_images_400_fact_pinned_by_case_n15_fixture() -> None:
     assert "max_images" not in effective.parameters
     source = effective.verification.source if effective.verification else ""
     assert message in source
-    for fragment in ("max_images=2", "HTTP 400", "explicit_rejection", "списания нет"):
+    for fragment in (
+        "max_images=2",
+        "HTTP 400",
+        "explicit_rejection",
+        "HTTP 400 подтверждён",
+        "списание — unknown до внешней сверки",
+    ):
         assert fragment in source
 
 
@@ -703,7 +714,8 @@ def test_help_topic_documents_new5_with_honest_notes() -> None:
         "не поддерживает параметр max_images",
         "3.906144",
         "открыто, cost unknown не ноль",
-        "48-58 с",
+        "причина сбоёв 29.11 не доказана",
+        "списание — unknown до внешней сверки",
         "дорогой тир 71.85",
     ):
         assert fragment in topic.markdown

@@ -36,7 +36,7 @@
 | R18 | Миграции сохраняют историю | Upgrade fixture, failure rollback, repeated apply и FK checks; для `CN-01` — v1 → v2 без правки v1 DDL, сохранение данных v1, no-op повторного apply и FK/`ON DELETE CASCADE` таблицы `managed_input_copies` | E04 | `tests/integration/test_history_search.py; tests/integration/test_migration_failure.py` | PASSED (offline writer; review pending) | `artifacts/quality/complete-cli-sol61-writer/full-accepted-candidate/` |
 | R19 | Ключ не утёк в продуктовые данные и логи | Canary в request/error → скан stdout/stderr/logs/БД/distributions | E01/E06/E10 | `tests/security/test_download_auth.py; tests/cli/test_complete_cli.py; installed_smoke.py` | PASSED (offline writer; review pending) | `artifacts/quality/complete-cli-sol61-writer/full-accepted-candidate/` |
 | R20 | Local search и расходы проверяют полезный результат | Corpus prompts, reference source/managed paths/hashes и result artifact filenames/paths/hashes → ожидаемые Job IDs после restart без исходника; DB-only legacy backfill/resave; точные суммы периода по валютам | E09 | `tests/cli/test_subprocess_generation.py::test_subprocess_search_reference_and_result_snapshots_after_source_deleted; tests/integration/test_history_search.py; tests/cli/test_complete_cli.py::test_generate_restart_show_search_costs_copies_retry_and_clean_billing` | PASSED (offline writer; fresh review pending) | `artifacts/quality/whole-cli-consolidated-fixes/release/` |
-| R21 | Installed tool соответствует релизу | Git peeled SHA ↔ installed VCS commit; версия и package resources | E11 | null | NOT_RUN | null |
+| R21 | Installed tool соответствует релизу | Git peeled SHA ↔ installed VCS commit; версия и package resources | E11 | null | NOT_RUN (v0.1.0); 0.2.0 опубликован — см. «Текущий статус 2026-11-30» | null |
 | R22 | Отсутствие ключа не ломает локальные команды | Subprocess help/models/history без ключа и без внешней сети | E01/E09 | `tests/cli/test_complete_cli.py::test_whole_stdout_json_for_local_and_argv_errors; installed_smoke.py` | PASSED (offline writer; review pending) | `artifacts/quality/complete-cli-sol61-writer/full-accepted-candidate/` |
 | R23 | Неполная финализация не маскирует платный failure | Remote success + local error → saved actual cost, error и recoverable ref | E07/E08 | `tests/cli/test_complete_cli.py::test_sync_reuses_real_persisted_partial_files_without_duplicate_cost_or_output; tests/integration/test_single_image.py` | PASSED (offline writer; review pending) | `artifacts/quality/complete-cli-sol61-writer/full-accepted-candidate/` |
 | R24 | Два локальных процесса не исполняют один Job одновременно | Cross-process contention test с одним фактическим submit | E08 | `tests/cli/test_subprocess_generation.py::test_subprocess_sigint_retains_ref_then_explicit_sync_has_no_post; tests/integration/test_execution_ownership.py` | PASSED (offline writer; review pending) | `artifacts/quality/complete-cli-sol61-writer/full-accepted-candidate/` |
@@ -52,14 +52,28 @@
 | Installed live smoke T2 | — | NOT_RUN (конверт платных попыток 20/20 исчерпан) |
 | Волна Ц: цены GPT Image 2.6 +0.69% по каталогу 2026-11-29 | capture refresh-20261129, `cf90e2c` | OFFLINE_TESTED (данные) |
 | Волна П: референсы 4/5 (надбавки +1.08/input Seedream и +10%/ref qwen подтверждены), Flare GIF N6 (9×200, loop=0), повтор G1 N19 (отказ gif+images жив), повторы N20/N21 | N6–N11, N19–N21 | LIVE_VERIFIED; N9 — открытый факт (gen_2238536135398658049) |
-| Волна П2: множители max_images ровно в N (N12–N14), 400-отказ seedream без списания (N15), тиры 1.5K live (N16/N18), 4K klein (N17) | N12–N18 | LIVE_VERIFIED + 400-отказ; N17 — открытый факт (gen_2238537403487490049) |
+| Волна П2: множители max_images ровно в N (N12–N14), HTTP 400 подтверждён (N15), списание — unknown до внешней сверки, тиры 1.5K live (N16/N18), 4K klein (N17) | N12–N18 | LIVE_VERIFIED + 400-отказ; N17 — открытый факт (gen_2238537403487490049) |
 | Волна П3: GET-only закрытие N9/N17 (3 прохода, 0 POST) | N9/N17 | ОТКРЫТЫЕ ФАКТЫ: processing, cost unknown не ноль |
 
 Факты 2026-11-30 (итерация 2): 16 попыток, известно 56.1724992 ₽ / 100
-(остаток 43.8275008), open-счётчик 2 (N9/N17), uncertain 0. Вердикт повторов
-N20/N21: латентность моделей 48-58 с при таймауте клиента ~30 с (не сбой Polza).
-N15: HTTP 400 дословно «Модель bytedance/seedream-5-5 не поддерживает параметр
-max_images.», списания нет.
+(остаток по известным 43.8275008 ₽); с резервами unknown (N9/N15/N17/N19)
+консервативно занято 77.0834992 ₽, свободно 22.9165008 ₽; open-счётчик 2
+(N9/N17), uncertain 0. Повторы N20/N21 — новые прогоны с таймаутом 90 с:
+наблюдение совместимо с латентностью >30 с (58.021/48.341 с при таймауте 90 с);
+причина сбоёв 29.11 не доказана. N15: HTTP 400 дословно «Модель
+bytedance/seedream-5-5 не поддерживает параметр max_images.»; HTTP 400
+подтверждён, списание — unknown до внешней сверки.
+
+**Текущий статус 2026-11-30:** 0.2.0 опубликован (`aimedia 0.2.0`,
+published_at 2026-11-29T20:12:47Z; annotated tag object
+`31bcc72b2a4abf60ccdfa47d910a62bbfa6cef40` → peeled `f97d4fb`; 4 assets:
+wheel/sdist/runtime-constraints.txt/SHA256SUMS). R21 для 0.2.0/refresh —
+`NOT_RUN`: scoped reinstall-сверка `direct_url.commit_id` ↔ peeled SHA для
+refresh не выполнялась (чек-лист ревью); установка опубликованных bytes
+проверялась при публикации (ревью: «старые 15/15» — эти проверки не выдаются
+за проверку новых assets). `release-manifest.json` добавляется при refresh 0.2.0
+(кандидат по f97d4fb готов; финальный — с source_commit итогового дерева).
+Строки R01–R24 — историческая матрица v0.1.0, не переписываются.
 
 ## Уточнение `CN-01` (schema/связь и отдельный файловый шов) 🗂️
 
